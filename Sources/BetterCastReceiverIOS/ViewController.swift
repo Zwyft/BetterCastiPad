@@ -27,6 +27,11 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate, 
     private var deviceNameField: UITextField!
     private var isConnected = false
 
+    /// Guards the onboarding fade. The dismiss animation starts after a delay and hides
+    /// the view in its completion; a disconnect that arrives inside that window used to
+    /// be undone by the late completion, leaving a black screen.
+    private var onboardingTransitionID = 0
+
     // "Connect to Mac" section — shown when senders are discovered via Bonjour
     private var sendersHeader: UILabel!
     private var sendersStack: UIStackView!
@@ -410,9 +415,13 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate, 
         guard !isConnected else { return }
         isConnected = true
 
-        UIView.animate(withDuration: 0.5, delay: 0.3, options: .curveEaseOut) {
+        onboardingTransitionID += 1
+        let transitionID = onboardingTransitionID
+        UIView.animate(withDuration: 0.5, delay: 0.3, options: [.curveEaseOut, .beginFromCurrentState]) {
             self.onboardingView.alpha = 0
         } completion: { _ in
+            // A restore that happened meanwhile already took over: do not hide the view.
+            guard transitionID == self.onboardingTransitionID else { return }
             self.onboardingView.isHidden = true
         }
         // Hide the tab bar so the mirror surface is unobstructed.
@@ -425,6 +434,9 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate, 
     /// user can pick a sender again after disconnecting.
     private func restoreOnboarding() {
         isConnected = false
+        onboardingTransitionID += 1
+        // Drop any fade-out that is still running or waiting on its delay.
+        onboardingView.layer.removeAllAnimations()
         onboardingView.isHidden = false
         UIView.animate(withDuration: 0.3) {
             self.onboardingView.alpha = 1
