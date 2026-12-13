@@ -204,7 +204,9 @@ class VideoEncoder {
         // Low-latency rate control: the rate controller stops holding frames back while it
         // looks ahead. That lookahead is invisible on a still screen and very visible on a
         // moving cursor. Speed over quality keeps the encode itself short.
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_EnableLowLatencyRateControl, value: kCFBooleanTrue)
+        // The Swift overlay does not export this key, so it is passed as its property
+        // name. VideoToolbox looks the key up by string; unsupported encoders ignore it.
+        VTSessionSetProperty(session, key: "EnableLowLatencyRateControl" as CFString, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
 
         VTCompressionSessionPrepareToEncodeFrames(session)
