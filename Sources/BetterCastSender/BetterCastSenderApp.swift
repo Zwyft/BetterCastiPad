@@ -5875,6 +5875,20 @@ class NetworkClient: ObservableObject, VideoEncoderDelegate, AudioEncoderDelegat
                 return
             }
 
+            // Pointer and key events do not touch pipelines, so handle them right here.
+            // This keeps input moving while the main thread encodes video.
+            if let content = content, content.count > 4 {
+                let body = content.subdata(in: 4..<content.count)
+                if let event = try? JSONDecoder().decode(InputEvent.self, from: body),
+                   event.type != .command {
+                    if self?.isDuplicateEvent(event.eventId) == false {
+                        InputHandler.shared.handle(event: event, for: connectionId)
+                    }
+                    self?.receiveUDP(on: connection, connectionId: connectionId)
+                    return
+                }
+            }
+
             // All pipelines access must happen on main thread to avoid dictionary races
             DispatchQueue.main.async {
                 self?.pipelines[connectionId]?.lastHeartbeat = Date()
