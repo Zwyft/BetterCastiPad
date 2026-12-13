@@ -98,6 +98,9 @@ class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             // SCK still has 3 free buffers in flight, so effective latency is unchanged.
             config.queueDepth = captureFPS > 60 ? 8 : 4
             config.capturesAudio = captureAudio
+            // The pointer is drawn on the receiving device now. Drawing it here as well
+            // put a second, lagging cursor in the video.
+            config.showsCursor = false
 
             let stream = SCStream(filter: filter, configuration: config, delegate: self)
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: .global(qos: .userInitiated))

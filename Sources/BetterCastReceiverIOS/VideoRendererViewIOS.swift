@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import UIKit
 import AVFoundation
+import QuartzCore
 
 protocol InputDelegate: AnyObject {
     func didTriggerInput(_ event: InputEvent)
@@ -26,7 +27,9 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     /// Input mode: touch (direct) or cursor (trackpad-style relative movement)
     var inputMode: InputMode = .touch {
         didSet {
-            virtualCursor.isHidden = (inputMode != .cursor)
+            // The pointer is drawn here in both modes. In touch mode it follows the finger
+            // at once, instead of waiting for the Mac's cursor to arrive in a video frame.
+            virtualCursor.isHidden = false
             updateVirtualCursorPosition()
         }
     }
@@ -250,11 +253,24 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     /// Forward every sample UIKit gathered since the last callback, oldest first,
     /// falling back to the touch itself when it coalesced nothing.
     private func streamSamples(for touch: UITouch, event: UIEvent?, type: InputEventType) {
+        logDigitizerLatency(for: touch)
         let coalesced = event?.coalescedTouches(for: touch) ?? []
         for sample in (coalesced.isEmpty ? [touch] : coalesced) {
             guard let (x, y) = normalizedPoint(at: sample.location(in: self)) else { continue }
+            placeCursor(x: x, y: y)
             inputDelegate?.didTriggerInput(makeEvent(type: type, x: x, y: y, touch: sample))
         }
+    }
+
+    private var moveCount = 0
+
+    /// How long the pointer movement took from the digitizer to leaving this device.
+    /// `UITouch.timestamp` is on the same clock as `CACurrentMediaTime`.
+    private func logDigitizerLatency(for touch: UITouch) {
+        moveCount += 1
+        guard moveCount % 30 == 1 else { return }
+        let ageMs = (CACurrentMediaTime() - touch.timestamp) * 1000.0
+        LogManager.shared.log(String(format: "Input: touch to send %.1f ms", ageMs))
     }
 
     /// Build a wire event, attaching stylus detail when the touch came from a Pencil.
@@ -287,6 +303,10 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     /// the way so a Pencil tap cannot also arrive as a second, pressureless click.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        if let finger = touches.first(where: { $0.type != .pencil }),
+           let (x, y) = normalizedPoint(at: finger.location(in: self)) {
+            placeCursor(x: x, y: y)
+        }
         guard let pencil = touches.first(where: { $0.type == .pencil }),
               let (x, y) = normalizedPoint(at: pencil.location(in: self)) else { return }
         inputDelegate?.didTriggerInput(makeEvent(type: .leftMouseDown, x: x, y: y, touch: pencil))
@@ -388,8 +408,18 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
         updateVirtualCursorPosition()
     }
 
+    /// Puts the local pointer at a normalized position and shows it.
+    ///
+    /// This is the whole point of drawing the pointer here: the move happens on the next
+    /// screen refresh, with no network round trip and no video frame in between.
+    private func placeCursor(x: Double, y: Double) {
+        cursorX = max(0, min(1, x))
+        cursorY = max(0, min(1, y))
+        virtualCursor.isHidden = false
+        updateVirtualCursorPosition()
+    }
+
     private func updateVirtualCursorPosition() {
-        guard inputMode == .cursor else { return }
         let viewSize = bounds.size
         guard viewSize.width > 0, viewSize.height > 0 else { return }
         let x = CGFloat(cursorX) * viewSize.width
@@ -420,10 +450,11 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
                 lastTouchDragPoint = (x, y)
                 touchSamplingDelivered = false
                 isTouchDragActive = true
+                placeCursor(x: x, y: y)
                 inputDelegate?.didTriggerInput(InputEvent(type: .mouseMove, x: x, y: y))
                 inputDelegate?.didTriggerInput(InputEvent(type: .leftMouseDown, x: x, y: y))
             case .changed:
-                if let p = point { lastTouchDragPoint = p }
+                if let p = point { lastTouchDragPoint = p; placeCursor(x: p.0, y: p.1) }
                 // Normally touchesMoved carries the movement at the digitizer's full
                 // rate. If it is not being delivered, fall back to the recogniser's own
                 // coarser samples rather than sending no movement at all.
@@ -465,6 +496,7 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             guard let pt = normalizedPoint(from: gesture) else { return }
             (x, y) = pt
         }
+        placeCursor(x: x, y: y)
         // Send a mouseMove first so AppKit/SwiftUI hover-aware UI engages before the click.
         // CGEvent moves the cursor on .leftMouseDown too, but some Mac UI only reacts after
         // it sees a hover transition.

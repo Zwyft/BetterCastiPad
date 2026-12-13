@@ -499,6 +499,10 @@ class NetworkListenerIOS {
     // Per-connection framing format: nil = not yet detected, true = type-byte (desktop), false = legacy (Swift/Android)
     private var connectionFormat: [ObjectIdentifier: Bool] = [:]
 
+    /// When the newest video body arrived, so the receive-to-picture time can be measured.
+    private var lastVideoDecodeStart: UInt64?
+    private var videoTimingCount = 0
+
     private func receiveTCP(on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] content, contentContext, isComplete, error in
             if let error = error {
@@ -541,6 +545,7 @@ class NetworkListenerIOS {
             // Type-byte framing: [0x01=video | 0x02=audio][payload]
             let payload = body.dropFirst(1)
             if firstByte == 0x01 {
+                lastVideoDecodeStart = DispatchTime.now().uptimeNanoseconds
                 videoDecoder?.decode(data: payload)
             } else if firstByte == 0x02 {
                 if audioEnabled {
@@ -664,6 +669,13 @@ class NetworkListenerIOS {
 // Conformance to VideoDecoderDelegate
 extension NetworkListenerIOS: VideoDecoderDelegate {
     func didDecode(sampleBuffer: CMSampleBuffer) {
+        if let start = lastVideoDecodeStart {
+            videoTimingCount += 1
+            if videoTimingCount % 60 == 1 {
+                let ms = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+                LogManager.shared.log(String(format: "ReceiverIOS: frame received to decoded %.1f ms", ms))
+            }
+        }
         DispatchQueue.main.async {
             self.videoRenderer?.enqueue(sampleBuffer)
         }

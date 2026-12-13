@@ -84,11 +84,24 @@ class InputHandler {
     
     private var logThrottle = 0
 
+    /// When each move was handed to the queue, so the wait can be measured.
+    private var enqueuedAt: [UInt64: UInt64] = [:]
+    private let timingLock = NSLock()
+    private var timingCount = 0
+
     func handle(event: InputEvent, for connectionId: UUID) {
+        if event.type == .mouseMove {
+            timingLock.lock()
+            enqueuedAt[event.eventId] = DispatchTime.now().uptimeNanoseconds
+            timingLock.unlock()
+        }
         queue.async { [weak self] in self?.apply(event: event, for: connectionId) }
     }
 
     private func apply(event: InputEvent, for connectionId: UUID) {
+        let started = DispatchTime.now().uptimeNanoseconds
+        defer { logMoveTiming(event: event, started: started) }
+
         let bounds: CGRect
         let usingFallback: Bool
         if let b = displayBoundsMap[connectionId] {
@@ -201,6 +214,20 @@ class InputHandler {
         }
     }
     
+    /// Reports how long a move waited for the input queue, and how long applying took.
+    /// The wait is the part that would show the Mac as the cause of a slow pointer.
+    private func logMoveTiming(event: InputEvent, started: UInt64) {
+        guard event.type == .mouseMove else { return }
+        timingLock.lock()
+        let queued = enqueuedAt.removeValue(forKey: event.eventId)
+        timingLock.unlock()
+        timingCount += 1
+        guard timingCount % 60 == 1, let queued = queued else { return }
+        let waitMs = Double(started &- queued) / 1_000_000.0
+        let applyMs = Double(DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000.0
+        LogManager.shared.log(String(format: "InputHandler: move waited %.2f ms, applied in %.2f ms", waitMs, applyMs))
+    }
+
     /// Whether this Mac is set to "Natural scrolling" (System Settings > Trackpad).
     ///
     /// The key only exists once someone has changed it, and the shipping default is on,
