@@ -201,6 +201,12 @@ class VideoEncoder {
         // use (e.g. typing on an extended display mirrored to the receiver).
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 1 as CFNumber)
 
+        // Low-latency rate control: the rate controller stops holding frames back while it
+        // looks ahead. That lookahead is invisible on a still screen and very visible on a
+        // moving cursor. Speed over quality keeps the encode itself short.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_EnableLowLatencyRateControl, value: kCFBooleanTrue)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+
         VTCompressionSessionPrepareToEncodeFrames(session)
         LogManager.shared.log("VideoEncoder: Initialized (\(codec == .hevc ? "H.265" : "H.264"), \(bitrate/1_000_000)Mbps, KF every \(keyframeIntervalSeconds)s)")
     }

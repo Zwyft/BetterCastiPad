@@ -63,6 +63,13 @@ final class LegacySettingsViewController: UIViewController {
         LogManager.shared.log("LegacySettings: view=\(view.bounds.size) window=\(win?.bounds.size ?? .zero) orientation=\(win?.windowScene?.interfaceOrientation.rawValue ?? -1)")
     }
 
+    /// Shown under the title while the iOS 14 layout is being fixed, so the real
+    /// geometry is visible on the device instead of guessed at.
+    private func geometryText() -> String {
+        let win = view.window
+        return "view \(Int(view.bounds.width))x\(Int(view.bounds.height)) win \(Int(win?.bounds.width ?? 0))x\(Int(win?.bounds.height ?? 0)) scene \(win?.windowScene?.interfaceOrientation.rawValue ?? -1) screen \(Int(UIScreen.main.bounds.width))x\(Int(UIScreen.main.bounds.height))"
+    }
+
     // MARK: - Header
 
     private func makeHeader() -> UIView {
@@ -70,6 +77,12 @@ final class LegacySettingsViewController: UIViewController {
         title.text = "Settings"
         title.font = .systemFont(ofSize: 22, weight: .bold)
         title.translatesAutoresizingMaskIntoConstraints = false
+
+        let geometryLabel = UILabel()
+        geometryLabel.font = .systemFont(ofSize: 10)
+        geometryLabel.textColor = .secondaryLabel
+        geometryLabel.text = geometryText()
+        geometryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let done = UIButton(type: .system)
         done.setTitle("Done", for: .normal)
@@ -79,13 +92,16 @@ final class LegacySettingsViewController: UIViewController {
 
         let header = UIView()
         header.addSubview(title)
+        header.addSubview(geometryLabel)
         header.addSubview(done)
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 20),
-            title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            title.centerYAnchor.constraint(equalTo: header.centerYAnchor, constant: -7),
+            geometryLabel.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            geometryLabel.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
             done.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
             done.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            header.heightAnchor.constraint(equalToConstant: 52),
+            header.heightAnchor.constraint(equalToConstant: 56),
         ])
         return header
     }

@@ -84,8 +84,42 @@ class InputHandler {
     
     private var logThrottle = 0
 
+    /// The newest move that has not been applied yet, per connection.
+    ///
+    /// A touch screen sends moves faster than they can be turned into events, so a queue
+    /// of them means the pointer shows where the finger was, not where it is. While a move
+    /// is waiting, a newer one replaces it. The click path flushes the newest move first,
+    /// so a click still lands where the pointer is shown.
+    private var pendingMove: [UUID: InputEvent] = [:]
+    private let pendingMoveLock = NSLock()
+
     func handle(event: InputEvent, for connectionId: UUID) {
-        queue.async { [weak self] in self?.apply(event: event, for: connectionId) }
+        if event.type == .mouseMove {
+            pendingMoveLock.lock()
+            let alreadyScheduled = pendingMove[connectionId] != nil
+            pendingMove[connectionId] = event
+            pendingMoveLock.unlock()
+            if !alreadyScheduled {
+                queue.async { [weak self] in self?.applyPendingMove(connectionId) }
+            }
+            return
+        }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            // Keep order: the pointer goes to its newest position before the click.
+            self.applyPendingMove(connectionId)
+            self.apply(event: event, for: connectionId)
+        }
+    }
+
+    /// Applies the newest waiting move. Runs on the input queue.
+    private func applyPendingMove(_ connectionId: UUID) {
+        pendingMoveLock.lock()
+        let event = pendingMove.removeValue(forKey: connectionId)
+        pendingMoveLock.unlock()
+        if let event = event {
+            apply(event: event, for: connectionId)
+        }
     }
 
     private func apply(event: InputEvent, for connectionId: UUID) {
