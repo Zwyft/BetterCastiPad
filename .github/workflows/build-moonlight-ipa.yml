@@ -1,0 +1,89 @@
+name: Build Moonlight IPA
+
+# Temporary: builds Moonlight 9.0.2 (the last version that runs on iPadOS 14)
+# from its source, fakesigns it and uploads an IPA for the test iPad.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-moonlight-ipa.yml'
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Moonlight 9.0.2
+        uses: actions/checkout@v4
+        with:
+          repository: moonlight-stream/moonlight-ios
+          ref: 557765f2c0b83bcfd722b8965fa87bcb46878f6d
+          submodules: recursive
+          path: moonlight
+
+      - name: Fetch prebuilt dependencies
+        working-directory: moonlight
+        run: python3 setup-deps.py
+
+      - name: Show schemes
+        working-directory: moonlight
+        run: xcodebuild -list
+
+      - name: Build for device
+        working-directory: moonlight
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Moonlight.xcodeproj \
+            -scheme Moonlight \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=14.0 \
+            build 2>&1 | tee build.log | tail -80
+
+      - name: Assemble and fakesign
+        working-directory: moonlight
+        run: |
+          set -euo pipefail
+          APP=$(find build/Build/Products -maxdepth 2 -name 'Moonlight.app' -type d | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ipa/Payload/Moonlight.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" ipa/Payload/Moonlight.app/Info.plist || true
+          brew install ldid >/dev/null 2>&1 || true
+          cat > entitlements.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>application-identifier</key><string>TQ8F92XYBL.com.moonlight-stream.Moonlight</string>
+            <key>com.apple.developer.team-identifier</key><string>TQ8F92XYBL</string>
+            <key>get-task-allow</key><true/>
+          </dict></plist>
+          PLIST
+          find ipa/Payload/Moonlight.app -type f \( -perm -111 -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
+            ldid -S entitlements.plist "$f"
+          done
+          ( cd ipa && zip -qry Moonlight-9.0.2-fakesigned.ipa Payload )
+          ls -lh ipa/Moonlight-9.0.2-fakesigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moonlight-IPA
+          path: moonlight/ipa/Moonlight-9.0.2-fakesigned.ipa
+          retention-days: 7
+
+      - name: Upload build log if the build failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moonlight-build-log
+          path: moonlight/build.log
+          retention-days: 7
