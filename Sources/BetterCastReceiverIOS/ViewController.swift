@@ -492,15 +492,16 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     /// rebuilds the menu body each time the user opens it, so toggles always
     /// show the right checkmarks without manual title updates.
     private func makeSettingsMenu() -> UIMenu {
-        let provider: ([UIMenuElement]) -> Void = { [weak self] completion in
-            completion(self?.settingsMenuChildren() ?? [])
-        }
         let deferred: UIMenuElement
         if #available(iOS 15.0, *) {
-            deferred = UIDeferredMenuElement.uncached(provider)
+            deferred = UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.settingsMenuChildren() ?? [])
+            }
         } else {
             // iOS 14 has the deferred element, but not the uncached variant.
-            deferred = UIDeferredMenuElement(provider)
+            deferred = UIDeferredMenuElement { [weak self] completion in
+                completion(self?.settingsMenuChildren() ?? [])
+            }
         }
         return UIMenu(title: "BetterCast", children: [deferred])
     }
