@@ -3318,6 +3318,15 @@ class NetworkClient: ObservableObject, VideoEncoderDelegate, AudioEncoderDelegat
                     }
                 }
 
+                // A receiver that registers again under the same name arrives here as
+                // "iPad (2)", "iPad (3)" and so on. Without this the same device shows
+                // up once per stale name, which can be dozens of rows.
+                let beforeMerge = services.count
+                services = self.collapseDuplicateServiceNames(services)
+                if services.count < beforeMerge {
+                    LogManager.shared.log("Sender: Merged \(beforeMerge - services.count) stale Bonjour name(s)")
+                }
+
                 // Drop dismissals for records that have genuinely gone away, so a
                 // device that really comes back reappears instead of staying hidden.
                 let liveNames = Set(services.map { $0.name })
@@ -3346,6 +3355,41 @@ class NetworkClient: ObservableObject, VideoEncoderDelegate, AudioEncoderDelegat
 
         // Discovery alone misses a USB-attached phone when Wi-Fi is off.
         startADBUSBWatch()
+    }
+
+    // MARK: - Duplicate Bonjour names
+
+    /// Strips the " (2)" suffix that mDNS adds when a name is registered again.
+    private static func baseServiceName(_ name: String) -> String {
+        guard name.hasSuffix(")"), let open = name.lastIndex(of: "(") else { return name }
+        let number = name[name.index(after: open)..<name.index(before: name.endIndex)]
+        guard !number.isEmpty, number.allSatisfy({ $0.isNumber }) else { return name }
+        return String(name[..<open]).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The number inside the suffix, so the plain name wins over " (2)".
+    private static func serviceNameIndex(_ name: String) -> Int {
+        guard name.hasSuffix(")"), let open = name.lastIndex(of: "(") else { return 0 }
+        let number = name[name.index(after: open)..<name.index(before: name.endIndex)]
+        return Int(number) ?? 0
+    }
+
+    /// One row per device: keeps the lowest suffix for each base name.
+    private func collapseDuplicateServiceNames(_ services: [DiscoveredService]) -> [DiscoveredService] {
+        var byBase: [String: DiscoveredService] = [:]
+        var order: [String] = []
+        for service in services {
+            let base = Self.baseServiceName(service.name)
+            if let existing = byBase[base] {
+                if Self.serviceNameIndex(service.name) < Self.serviceNameIndex(existing.name) {
+                    byBase[base] = service
+                }
+            } else {
+                byBase[base] = service
+                order.append(base)
+            }
+        }
+        return order.compactMap { byBase[$0] }
     }
 
     /// Listen for iOS receivers that want to dial THIS Mac and ask it to start streaming.

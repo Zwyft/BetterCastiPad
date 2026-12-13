@@ -27,6 +27,10 @@ struct DiscoveredSender: Equatable {
 class NetworkListenerIOS {
     weak var delegate: NetworkListenerDelegate?
     
+    /// Seconds before the TCP listener is rebuilt. Grows on each failure so a listen
+    /// problem does not re-register the Bonjour name every second.
+    private var tcpRestartDelay: TimeInterval = 1
+
     private var tcpListener: NWListener?       // Wi-Fi — reachable by all devices
     private var tcpP2PListener: NWListener?    // AWDL — low-latency for Apple devices
     private var udpListener: NWListener?
@@ -402,6 +406,7 @@ class NetworkListenerIOS {
             } else {
                 LogManager.shared.log("ReceiverIOS (\(type)): Ready")
             }
+            if type == "TCP" { self.tcpRestartDelay = 1 }
             DispatchQueue.main.async {
                 if type == "TCP" {
                     self.delegate?.networkListener(self, didUpdateStatus: "Ready. Waiting for Sender...")
@@ -419,7 +424,13 @@ class NetworkListenerIOS {
             case "TCP":
                 self.tcpListener?.cancel()
                 self.tcpListener = nil
-                DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                // Each rebuild registers the Bonjour name again, and mDNS renames a
+                // repeated name "iPad (2)", "iPad (3)" ... A fast retry loop fills the
+                // Mac's device list with those names, so back off between attempts.
+                let delay = self.tcpRestartDelay
+                self.tcpRestartDelay = min(self.tcpRestartDelay * 2, 30)
+                LogManager.shared.log("ReceiverIOS (TCP): Retrying in \(Int(delay))s")
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.startTCP()
                 }
             case "TCP-P2P":
