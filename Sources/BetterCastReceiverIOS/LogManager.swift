@@ -27,6 +27,10 @@ class LogManager {
     private func append(_ line: String) {
         guard let url = fileURL, let data = (line + "\n").data(using: .utf8) else { return }
         queue.async {
+            // A tool that launches the app outside its sandbox can point Documents at a
+            // folder that does not exist yet.
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
             if let handle = try? FileHandle(forWritingTo: url) {
                 handle.seekToEndOfFile()
                 handle.write(data)

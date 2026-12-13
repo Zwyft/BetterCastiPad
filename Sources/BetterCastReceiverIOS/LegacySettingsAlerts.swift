@@ -3,10 +3,10 @@ import UIKit
 
 /// Settings and the Setup Guide for iOS 14.
 ///
-/// The SwiftUI screens need iOS 15 (SwiftUI crashes while laying out `SettingsView` on 14),
-/// and a hand-built UIKit screen came out rotated: that screen was laid out against the
-/// window, which is not the space the app draws in on this iPad. A `UIAlertController` is
-/// laid out and rotated by the system, so it is always upright and always readable.
+/// The SwiftUI screens need iOS 15 (SwiftUI crashes while laying out `SettingsView` on 14).
+/// A `UIAlertController` needs no SwiftUI, so it is the shortest way to give iOS 14 the
+/// same entries. The system lays it out in the app's own space: measured on this iPad,
+/// the Settings alert is 270x516 inside a 1366x1024 landscape window.
 enum LegacySettingsAlerts {
 
     /// Delay before showing a follow-up alert. The first one is still going away.

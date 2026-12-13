@@ -598,9 +598,8 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         if #available(iOS 15.0, *) {
             presentGuideSheet()
         } else {
-            // Alerts are laid out by the system in the real interface orientation. A
-            // custom screen came out rotated on iOS 14. Wait for the gear menu to close
-            // first, or the alert is refused because the menu is still presented.
+            // Wait for the gear menu to close first, or the alert is refused because the
+            // menu is still presented.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self = self, self.presentedViewController == nil else { return }
                 LegacySettingsAlerts.presentGuide(from: self)
