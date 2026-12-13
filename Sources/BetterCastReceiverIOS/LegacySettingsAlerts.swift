@@ -96,7 +96,11 @@ enum LegacySettingsAlerts {
     // MARK: - Presentation
 
     private static func present(_ alert: UIAlertController, from host: UIViewController) {
-        host.present(alert, animated: true)
+        host.present(alert, animated: true) {
+            // The system lays the alert out, so its bounds show which space the app is in.
+            let win = alert.view.window?.bounds ?? .zero
+            LogManager.shared.log("Alert \(alert.title ?? "?"): view=\(Int(alert.view.bounds.width))x\(Int(alert.view.bounds.height)) win=\(Int(win.width))x\(Int(win.height))")
+        }
     }
 
     // MARK: - Helpers
