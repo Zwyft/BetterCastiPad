@@ -577,30 +577,36 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     func presentSetupGuide() {
         // Present on the next runloop turn: these are called from a UIMenu action, and
         // presenting while the menu is still dismissing is not safe.
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.presentedViewController == nil else { return }
+        // The gear menu is a transient presentation with its own window. Presenting while
+        // it is still on screen puts the new screen inside that window, which is portrait
+        // sized, so the content shows rotated on a landscape iPad. Let the menu finish
+        // going away first, then present from the window's root view controller.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self else { return }
+            let presenter = self.view.window?.rootViewController ?? self
+            guard presenter.presentedViewController == nil else { return }
             if #available(iOS 15.0, *) {
-                self.present(SetupGuideHostingController(), animated: true)
+                presenter.present(SetupGuideHostingController(), animated: true)
             } else {
-                // Full screen: an iPad sheet lays itself out in portrait here, so its
-                // content came out rotated against the landscape window.
                 let guide = LegacySetupGuideViewController()
                 guide.modalPresentationStyle = .fullScreen
-                self.present(guide, animated: true)
+                presenter.present(guide, animated: true)
             }
         }
     }
 
     /// Opens Settings as a sheet. Used on iOS 14, where there is no tab bar.
     private func presentSettings() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.presentedViewController == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self else { return }
+            let presenter = self.view.window?.rootViewController ?? self
+            guard presenter.presentedViewController == nil else { return }
             if #available(iOS 15.0, *) {
-                self.present(SettingsHostingController(connect: self), animated: true)
+                presenter.present(SettingsHostingController(connect: self), animated: true)
             } else {
                 let settings = LegacySettingsViewController(connect: self)
                 settings.modalPresentationStyle = .fullScreen
-                self.present(settings, animated: true)
+                presenter.present(settings, animated: true)
             }
         }
     }

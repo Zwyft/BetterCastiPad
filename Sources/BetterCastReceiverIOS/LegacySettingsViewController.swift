@@ -57,6 +57,12 @@ final class LegacySettingsViewController: UIViewController {
         buildSections()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        let win = view.window
+        LogManager.shared.log("LegacySettings: view=\(view.bounds.size) window=\(win?.bounds.size ?? .zero) orientation=\(win?.windowScene?.interfaceOrientation.rawValue ?? -1)")
+    }
+
     // MARK: - Header
 
     private func makeHeader() -> UIView {
