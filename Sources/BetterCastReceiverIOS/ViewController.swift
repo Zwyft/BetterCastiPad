@@ -573,47 +573,18 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         presentSetupGuide()
     }
 
-    // MARK: - iOS 14 panels
-
-    /// The UIKit settings or setup guide that is currently on screen on iOS 14.
-    private var legacyPanel: UIViewController?
-
-    /// Shows a UIKit screen inside this view controller.
-    ///
-    /// Presenting it as a sheet or full screen puts it in its own presentation, which on
-    /// iOS 14 lays out in portrait and shows rotated against this landscape window. A child
-    /// view pinned to this view's bounds keeps the window's real geometry.
-    private func showLegacyPanel(_ panel: UIViewController) {
-        closeLegacyPanel()
-
-        addChild(panel)
-        panel.view.frame = view.bounds
-        panel.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        panel.view.alpha = 0
-        view.addSubview(panel.view)
-        panel.didMove(toParent: self)
-        legacyPanel = panel
-        UIView.animate(withDuration: 0.2) { panel.view.alpha = 1 }
-    }
-
-    private func closeLegacyPanel() {
-        guard let panel = legacyPanel else { return }
-        legacyPanel = nil
-        panel.willMove(toParent: nil)
-        panel.view.removeFromSuperview()
-        panel.removeFromParent()
-    }
-
-    /// Opens the setup guide as a sheet. Used on iOS 14, where there is no tab bar.
+    /// Opens the setup guide. Used on iOS 14, where there is no tab bar.
     func presentSetupGuide() {
         if #available(iOS 15.0, *) {
             presentGuideSheet()
         } else {
-            // A presentation lays itself out in portrait on iOS 14 and shows rotated, so
-            // the guide is shown inside this view, which is already upright.
-            let guide = LegacySetupGuideViewController()
-            guide.onClose = { [weak self] in self?.closeLegacyPanel() }
-            showLegacyPanel(guide)
+            // Alerts are laid out by the system in the real interface orientation. A
+            // custom screen came out rotated on iOS 14. Wait for the gear menu to close
+            // first, or the alert is refused because the menu is still presented.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self, self.presentedViewController == nil else { return }
+                LegacySettingsAlerts.presentGuide(from: self)
+            }
         }
     }
 
@@ -622,9 +593,10 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         if #available(iOS 15.0, *) {
             presentSettingsSheet()
         } else {
-            let settings = LegacySettingsViewController(connect: self)
-            settings.onClose = { [weak self] in self?.closeLegacyPanel() }
-            showLegacyPanel(settings)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self, self.presentedViewController == nil else { return }
+                LegacySettingsAlerts.presentSettings(from: self)
+            }
         }
     }
 
