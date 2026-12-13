@@ -1,0 +1,239 @@
+name: Build iOS IPA
+
+# The iOS receiver is a SwiftPM executable target, so there is no .xcodeproj:
+# xcodebuild builds the package scheme directly, then the steps below assemble
+# the .app bundle and zip it into an .ipa.
+#
+# Signing is optional. Set these repository secrets to get a signed IPA:
+#   BUILD_CERTIFICATE_BASE64     - base64 of a .p12 (Apple Development/Distribution)
+#   P12_PASSWORD                 - password of that .p12
+#   PROVISIONING_PROFILE_BASE64  - base64 of a .mobileprovision
+# Without them the job still produces an unsigned IPA that Sideloadly,
+# AltStore or Xcode's Devices window can re-sign.
+
+on:
+  push:
+    paths:
+      - 'Sources/BetterCastReceiverIOS/**'
+      - 'Package.swift'
+      - '.github/workflows/build-ios-ipa.yml'
+  pull_request:
+    paths:
+      - 'Sources/BetterCastReceiverIOS/**'
+      - 'Package.swift'
+      - '.github/workflows/build-ios-ipa.yml'
+  workflow_dispatch:  # Manual trigger from GitHub UI
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  APP_NAME: BetterCast.app
+  EXECUTABLE: BetterCastReceiverIOS
+  PACKAGE_ROOT: ${{ github.workspace }}
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      HAS_SIGNING: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' && secrets.P12_PASSWORD != '' && secrets.PROVISIONING_PROFILE_BASE64 != '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -list  # confirms the package scheme name used by the build
+
+      - name: Build for device (Release)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -scheme "$EXECUTABLE" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Assemble .app bundle
+        run: |
+          set -euo pipefail
+
+          BUILD_DIR="build/Build/Products/Release-iphoneos"
+
+          APP="ipa_staging/Payload/$APP_NAME"
+          rm -rf ipa_staging
+          mkdir -p "$APP"
+
+          # SwiftPM executable targets build as a bare Mach-O file, never a .app,
+          # so the bundle is put together here.
+          BIN="$BUILD_DIR/$EXECUTABLE"
+          if [ ! -f "$BIN" ]; then
+            BIN=$(find build/Build/Products -type f -name "$EXECUTABLE" | head -1)
+          fi
+          if [ -z "${BIN:-}" ] || [ ! -f "$BIN" ]; then
+            echo "error: no $EXECUTABLE binary under build/Build/Products" >&2
+            find build/Build/Products -maxdepth 3 >&2 || true
+            exit 1
+          fi
+          echo "Binary: $BIN"
+          file "$BIN"
+          cp "$BIN" "$APP/$EXECUTABLE"
+          ICON_MODE="actool"
+          chmod +x "$APP/$EXECUTABLE"
+          printf 'APPL????' > "$APP/PkgInfo"
+
+          # Compile the asset catalogue so the home screen icon is present.
+          # actool writes Assets.car + icon PNGs into the bundle and returns the
+          # plist keys (CFBundleIcons, UILaunchImageName, ...) that point at them.
+          if ! xcrun actool "Sources/BetterCastReceiverIOS/Assets.xcassets" \
+                --compile "$APP" \
+                --platform iphoneos \
+                --minimum-deployment-target 15.0 \
+                --target-device iphone \
+                --target-device ipad \
+                --app-icon AppIcon \
+                --output-partial-info-plist ipa_partial_info.plist \
+                --output-format human-readable-text; then
+            echo "warning: actool failed, falling back to loose icon files" >&2
+            ICON_MODE="loose"
+            ICON_SRC="Sources/BetterCastReceiverIOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+            cp "$ICON_SRC" "$APP/AppIcon60x60@2x.png"
+            cp "$ICON_SRC" "$APP/AppIcon76x76@2x.png"
+            cp "$ICON_SRC" "$APP/AppIcon1024x1024.png"
+          fi
+          echo "Icon mode: $ICON_MODE"
+
+          ICON_MODE="$ICON_MODE" export ICON_MODE
+          export APP
+          python3 - <<'PY'
+          import os, plistlib
+
+          exe = os.environ["EXECUTABLE"]
+          app = os.environ["APP"]
+          module = exe  # PRODUCT_MODULE_NAME for this target
+
+          with open("Sources/BetterCastReceiverIOS/Info.plist", "rb") as f:
+              info = plistlib.load(f)
+
+          # xcodebuild rewrites build settings in a real bundle; do it by hand here.
+          def expand(value):
+              if isinstance(value, str):
+                  return value.replace("$(PRODUCT_MODULE_NAME)", module)
+              if isinstance(value, list):
+                  return [expand(v) for v in value]
+              if isinstance(value, dict):
+                  return {k: expand(v) for k, v in value.items()}
+              return value
+          info = expand(info)
+
+          info["CFBundleExecutable"] = exe
+          info.setdefault("CFBundleDisplayName", info.get("CFBundleName", "BetterCast"))
+          info.setdefault("CFBundleSupportedPlatforms", ["iPhoneOS"])
+          info.setdefault("MinimumOSVersion", "15.0")
+          # Required for installation; the Mac/App Store build gets it from the project.
+          info["UIDeviceFamily"] = [1, 2]  # iPhone + iPad
+
+          partial = "ipa_partial_info.plist"
+          if os.environ.get("ICON_MODE") == "loose":
+              info["CFBundleIconFiles"] = ["AppIcon60x60", "AppIcon76x76", "AppIcon1024x1024"]
+          elif os.path.exists(partial):
+              with open(partial, "rb") as f:
+                  info.update(plistlib.load(f))
+
+          with open(os.path.join(app, "Info.plist"), "wb") as f:
+              plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+
+          print("CFBundleIdentifier:", info.get("CFBundleIdentifier"))
+          print("Version:", info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
+          PY
+
+          plutil -lint "$APP/Info.plist"
+
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          echo "IPA_VERSION=$VERSION-$BUILD" >> "$GITHUB_ENV"
+
+      - name: Sign app (only with signing secrets)
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          HAS_SIGNING: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' && secrets.P12_PASSWORD != '' && secrets.PROVISIONING_PROFILE_BASE64 != '' }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          APP="ipa_staging/Payload/$APP_NAME"
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(uuidgen)
+
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          printf '%s' "$PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/^[[:space:]]*[0-9]*) [[:alnum:]]* "\(.*\)"/\1/p' | head -1)
+          if [ -z "$IDENTITY" ]; then
+            echo "error: no code signing identity found in the imported certificate" >&2
+            security find-identity -v -p codesigning "$KEYCHAIN" >&2
+            exit 1
+          fi
+          echo "Signing identity: $IDENTITY"
+
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" "$RUNNER_TEMP/profile.plist" \
+            > "$RUNNER_TEMP/entitlements.plist"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$APP/embedded.mobileprovision"
+
+          # The profile decides the bundle ID the app may use; a wildcard profile
+          # leaves the plist's own identifier in place.
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" "$RUNNER_TEMP/entitlements.plist")
+          BUNDLE_ID=${APP_ID#*.}
+          if [ -n "$BUNDLE_ID" ] && [[ "$BUNDLE_ID" != *"*"* ]]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Info.plist"
+            echo "CFBundleIdentifier set to $BUNDLE_ID"
+          else
+            echo "Profile uses a wildcard app ID; keeping the plist bundle identifier"
+          fi
+
+          # Sign embedded binaries first, then the bundle itself.
+          find "$APP" -name '*.dylib' -print0 | while IFS= read -r -d '' lib; do
+            codesign --force --sign "$IDENTITY" --timestamp=none "$lib"
+          done
+          codesign --force --sign "$IDENTITY" --timestamp=none \
+            --entitlements "$RUNNER_TEMP/entitlements.plist" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          echo "SIGNED=true" >> "$GITHUB_ENV"
+
+      - name: Create IPA
+        run: |
+          set -euo pipefail
+          SUFFIX="unsigned"
+          if [ "${SIGNED:-false}" = "true" ]; then SUFFIX="signed"; fi
+          IPA="BetterCast-iOS-${IPA_VERSION}-${SUFFIX}.ipa"
+          ( cd ipa_staging && zip -qry "../$IPA" Payload )
+          echo "IPA_PATH=$IPA" >> "$GITHUB_ENV"
+          ls -lh "$IPA"
+          unzip -l "$IPA"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterCast-iOS-IPA
+          path: ${{ env.IPA_PATH }}
+          retention-days: 30
+
+      - name: Clean up keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
