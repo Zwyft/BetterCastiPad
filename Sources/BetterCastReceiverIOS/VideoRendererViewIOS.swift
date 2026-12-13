@@ -27,10 +27,10 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     /// Input mode: touch (direct) or cursor (trackpad-style relative movement)
     var inputMode: InputMode = .touch {
         didSet {
-            // The pointer is drawn here in both modes. In touch mode it follows the finger
-            // at once, instead of waiting for the Mac's cursor to arrive in a video frame.
-            virtualCursor.isHidden = false
-            updateVirtualCursorPosition()
+            // Cursor mode has a pointer from the start. In touch mode it appears with the
+            // first touch, at the finger.
+            virtualCursor.isHidden = (inputMode != .cursor)
+            renderCursorPosition()
         }
     }
 
@@ -88,7 +88,7 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        updateVirtualCursorPosition()
+        renderCursorPosition()
     }
     
     private func setupLayer() {
@@ -241,10 +241,11 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             return
         }
 
-        // The pointer tracks the finger from the first movement, not from the moment the
-        // drag recogniser decides this is a drag. Otherwise it sits still for the first
-        // few points of every gesture.
-        if inputMode == .touch,
+        // The pointer tracks the finger before the drag recogniser decides this is a
+        // drag, otherwise it sits still for the first few points of every gesture. Once
+        // the drag is active, streamSamples below draws it from the full-rate samples.
+        if !isTouchDragActive,
+           inputMode == .touch,
            let touch = touches.first,
            (event?.allTouches?.count ?? 1) == 1,
            let (x, y) = normalizedPoint(at: touch.location(in: self)) {
@@ -313,8 +314,8 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     /// the way so a Pencil tap cannot also arrive as a second, pressureless click.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        if let finger = touches.first(where: { $0.type != .pencil }),
-           let (x, y) = normalizedPoint(at: finger.location(in: self)) {
+        if let touch = touches.first,
+           let (x, y) = normalizedPoint(at: touch.location(in: self)) {
             placeCursor(x: x, y: y)
         }
         guard let pencil = touches.first(where: { $0.type == .pencil }),
@@ -415,7 +416,7 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
         cursorY += Double(dy / viewSize.height) * cursorSensitivity
         cursorX = max(0, min(1, cursorX))
         cursorY = max(0, min(1, cursorY))
-        updateVirtualCursorPosition()
+        renderCursorPosition()
     }
 
     /// Puts the local pointer at a normalized position and shows it.
@@ -426,22 +427,14 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
         cursorX = max(0, min(1, x))
         cursorY = max(0, min(1, y))
         virtualCursor.isHidden = false
-        cursorLastMoveAt = CACurrentMediaTime()
-        startCursorLinkIfNeeded()
         renderCursorPosition()
     }
 
-    private func updateVirtualCursorPosition() {
-        cursorLastMoveAt = CACurrentMediaTime()
-        startCursorLinkIfNeeded()
-        renderCursorPosition()
-    }
-
-    /// Places the arrow from the newest sample.
+    /// Draws the arrow at the newest known position.
     ///
-    /// Touches arrive in bursts, so moving the view only inside a touch callback makes the
-    /// pointer step. The frame is rounded to whole points too: a strip of the arrow on a
-    /// half pixel shimmers whenever the pointer moves.
+    /// UIKit delivers touches once per screen refresh, so drawing here is already paced by
+    /// the screen. The frame is rounded to whole points: a strip of the arrow on a half
+    /// pixel shimmers whenever it moves.
     private func renderCursorPosition() {
         let viewSize = bounds.size
         guard viewSize.width > 0, viewSize.height > 0 else { return }
@@ -454,33 +447,6 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             width: virtualCursorSize.width,
             height: virtualCursorSize.height
         )
-    }
-
-    // MARK: - Pointer pacing
-
-    private var cursorLink: CADisplayLink?
-    private var cursorLastMoveAt: CFTimeInterval = 0
-
-    /// Runs while the pointer is in use, so its motion is paced by the screen refresh.
-    private func startCursorLinkIfNeeded() {
-        guard cursorLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(stepCursor(_:)))
-        link.add(to: .main, forMode: .common)
-        cursorLink = link
-    }
-
-    @objc private func stepCursor(_ link: CADisplayLink) {
-        // Stop after half a second without movement: a link that runs forever costs power.
-        if CACurrentMediaTime() - cursorLastMoveAt > 0.5 {
-            link.invalidate()
-            cursorLink = nil
-            return
-        }
-        renderCursorPosition()
-    }
-
-    deinit {
-        cursorLink?.invalidate()
     }
 
     // MARK: - Gesture Handlers
@@ -568,6 +534,7 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
         // The second click carries clickCount 2. Two clicks close together are NOT read
         // as a double-click by macOS on their own, which is why double-tap used to open
         // nothing and select no words: the click state has to be stated explicitly.
+        placeCursor(x: x, y: y)
         inputDelegate?.didTriggerInput(InputEvent(type: .leftMouseDown, x: x, y: y, clickCount: 1))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             self.inputDelegate?.didTriggerInput(InputEvent(type: .leftMouseUp, x: x, y: y, clickCount: 1))
@@ -615,6 +582,7 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             guard let pt = normalizedPoint(from: gesture) else { return }
             (x, y) = pt
         }
+        placeCursor(x: x, y: y)
         inputDelegate?.didTriggerInput(InputEvent(type: .mouseMove, x: x, y: y))
         inputDelegate?.didTriggerInput(InputEvent(type: .rightMouseDown, x: x, y: y))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
