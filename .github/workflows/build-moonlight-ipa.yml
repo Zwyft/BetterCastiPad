@@ -64,7 +64,6 @@ jobs:
           cp -R "$APP" ipa/Payload/
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ipa/Payload/Moonlight.app/Info.plist
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" ipa/Payload/Moonlight.app/Info.plist || true
-          brew install ldid >/dev/null 2>&1 || true
           cat > entitlements.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -74,12 +73,11 @@ jobs:
             <key>get-task-allow</key><true/>
           </dict></plist>
           PLIST
-          find ipa/Payload/Moonlight.app -type f \( -perm -111 -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
-            if file -b "$f" | grep -q 'Mach-O'; then
-              echo "signing $f"
-              ldid -S entitlements.plist "$f"
-            fi
-          done
+          # ldid aborts on this binary, so use the ad-hoc signature that the
+          # jailbroken device also accepts.
+          codesign --force --deep --sign - --timestamp=none \
+            --entitlements entitlements.plist ipa/Payload/Moonlight.app
+          codesign --verify --deep --strict ipa/Payload/Moonlight.app
           ( cd ipa && zip -qry Moonlight-9.0.2-fakesigned.ipa Payload )
           ls -lh ipa/Moonlight-9.0.2-fakesigned.ipa
 
