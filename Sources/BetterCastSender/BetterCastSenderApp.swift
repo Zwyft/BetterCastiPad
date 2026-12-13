@@ -3006,7 +3006,12 @@ class NetworkClient: ObservableObject, VideoEncoderDelegate, AudioEncoderDelegat
     private var recentEventIdQueue: [UInt64] = [] // FIFO to cap set size
     private let maxRecentEvents = 200
 
+    /// Called from the network read path and from the main thread, so the set is locked.
+    private let recentEventLock = NSLock()
+
     private func isDuplicateEvent(_ eventId: UInt64) -> Bool {
+        recentEventLock.lock()
+        defer { recentEventLock.unlock() }
         if recentEventIds.contains(eventId) {
             return true
         }
@@ -5801,6 +5806,19 @@ class NetworkClient: ObservableObject, VideoEncoderDelegate, AudioEncoderDelegat
                 let bodyLength = Int(length)
 
                 connection.receive(minimumIncompleteLength: bodyLength, maximumLength: bodyLength) { body, bodyContext, isComplete, error in
+                    // Pointer and key events skip the main thread: it is busy decoding and
+                    // drawing video, and a move that waits there is the cursor lag you feel.
+                    // Commands still need main because they read and write `pipelines`.
+                    if let body = body,
+                       let event = try? JSONDecoder().decode(InputEvent.self, from: body),
+                       event.type != .command {
+                        if self?.isDuplicateEvent(event.eventId) == false {
+                            InputHandler.shared.handle(event: event, for: connectionId)
+                        }
+                        self?.receiveTCP(on: connection, connectionId: connectionId)
+                        return
+                    }
+
                     // All pipelines access must happen on main thread to avoid dictionary races
                     DispatchQueue.main.async {
                         // Update heartbeat

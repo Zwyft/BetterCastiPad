@@ -2,7 +2,6 @@
 import SwiftUI
 import UIKit
 
-@available(iOS 15.0, *)
 struct SettingsView: View {
     @State var deviceName: String
     @State var aspectFill: Bool
@@ -23,7 +22,9 @@ struct SettingsView: View {
     var onAbout: () -> Void
     var onReportIssue: () -> Void
 
-    @FocusState private var deviceNameFocused: Bool
+    // @FocusState is iOS 15. A plain flag drives the focus ring on both versions; the text
+    // field itself keeps the system keyboard behaviour.
+    @State private var deviceNameFocused = false
 
     // Adaptive surface colors — follow system light/dark.
     private let background = Color(.systemBackground)
@@ -96,11 +97,8 @@ struct SettingsView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(onSurfaceVariant)
                 TextField("", text: $deviceName)
-                    .focused($deviceNameFocused)
-                    .submitLabel(.done)
-                    .onSubmit { commitDeviceName() }
-                    .textInputAutocapitalization(.words)
-                    .autocorrectionDisabled(true)
+                    .modifier(DeviceNameFieldModifiers(onCommit: commitDeviceName))
+                    .simultaneousGesture(TapGesture().onEnded { deviceNameFocused = true })
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(onSurface)
                     .padding(.horizontal, 12)
@@ -355,7 +353,7 @@ struct SettingsView: View {
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(primaryContainer)
+                .accentColor(primaryContainer)
         }
     }
 
@@ -396,8 +394,7 @@ struct SettingsView: View {
     private func glassCard<Content: View>(cornerRadius: CGFloat, @ViewBuilder content: () -> Content) -> some View {
         content()
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.ultraThinMaterial)
+                GlassCardFill(cornerRadius: cornerRadius)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .stroke(hairline, lineWidth: 1)
@@ -416,7 +413,28 @@ struct SettingsView: View {
     }
 }
 
-@available(iOS 15.0, *)
+/// Keyboard behaviour for the device-name field.
+///
+/// `.submitLabel`, `.onSubmit`, `.textInputAutocapitalization` and `.autocorrectionDisabled`
+/// are iOS 15. On iOS 14 the older UIKit-backed modifiers give the same keyboard.
+private struct DeviceNameFieldModifiers: ViewModifier {
+    var onCommit: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 15.0, *) {
+            content
+                .submitLabel(.done)
+                .onSubmit(onCommit)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled(true)
+        } else {
+            content
+                .autocapitalization(.words)
+                .disableAutocorrection(true)
+        }
+    }
+}
+
 final class SettingsHostingController: UIHostingController<SettingsView> {
     private weak var connect: ViewController?
     private let appVersion: String
@@ -467,10 +485,24 @@ final class SettingsHostingController: UIHostingController<SettingsView> {
         host: SettingsHostingController?
     ) -> SettingsView {
         let switchToConnect: () -> Void = { [weak host] in
-            host?.tabBarController?.selectedIndex = 0
+            guard let host = host else { return }
+            if let tabs = host.tabBarController {
+                tabs.selectedIndex = 0
+            } else {
+                // iOS 14 has no tab bar; the screen was presented as a sheet.
+                host.dismiss(animated: true)
+            }
         }
-        let switchToSetup: () -> Void = { [weak host] in
-            host?.tabBarController?.selectedIndex = 1
+        let switchToSetup: () -> Void = { [weak host, weak connect] in
+            guard let host = host else { return }
+            if let tabs = host.tabBarController {
+                tabs.selectedIndex = 1
+            } else {
+                // iOS 14: close Settings, then open the guide as its own sheet.
+                host.dismiss(animated: true) { [weak connect] in
+                    connect?.presentSetupGuide()
+                }
+            }
         }
         let about: () -> Void = {
             if let url = URL(string: "https://bettercast.online") {

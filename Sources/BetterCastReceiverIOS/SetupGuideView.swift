@@ -2,7 +2,6 @@
 import SwiftUI
 import UIKit
 
-@available(iOS 15.0, *)
 struct SetupGuideView: View {
     var onDownloadMac: () -> Void
     var onStartDiscovery: () -> Void
@@ -209,8 +208,7 @@ struct SetupGuideView: View {
     private func glassCard<Content: View>(cornerRadius: CGFloat, @ViewBuilder content: () -> Content) -> some View {
         content()
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(.ultraThinMaterial)
+                GlassCardFill(cornerRadius: cornerRadius)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .stroke(hairline, lineWidth: 1)
@@ -221,7 +219,6 @@ struct SetupGuideView: View {
     }
 }
 
-@available(iOS 15.0, *)
 final class SetupGuideHostingController: UIHostingController<SetupGuideView> {
 
     init() {
@@ -232,7 +229,13 @@ final class SetupGuideHostingController: UIHostingController<SetupGuideView> {
         }
         weak var weakSelf: SetupGuideHostingController?
         let startDiscovery: () -> Void = {
-            weakSelf?.tabBarController?.selectedIndex = 0
+            guard let host = weakSelf else { return }
+            if let tabs = host.tabBarController {
+                tabs.selectedIndex = 0
+            } else {
+                // iOS 14 shows the guide as a sheet, so there is no tab to switch to.
+                host.dismiss(animated: true)
+            }
         }
         super.init(rootView: SetupGuideView(
             onDownloadMac: openDownload,

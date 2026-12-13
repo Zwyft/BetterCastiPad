@@ -546,7 +546,17 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         ) { [weak self] _ in self?.disconnectTapped() }
 
         let modeGroup = UIMenu(options: .displayInline, children: [inputItem, displayItem])
-        let chromeGroup = UIMenu(options: .displayInline, children: [navItem, setupItem])
+        // Settings is its own tab on iOS 15 and newer. On iOS 14 there is no tab bar, so the
+        // gear menu carries the Settings entry and the two screens open as sheets.
+        let settingsActions: [UIMenuElement]
+        if #available(iOS 15.0, *) {
+            settingsActions = []
+        } else {
+            settingsActions = [UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+                self?.presentSettings()
+            }]
+        }
+        let chromeGroup = UIMenu(options: .displayInline, children: [navItem, setupItem] + settingsActions)
         let manageGroup = UIMenu(options: .displayInline, children: [hideButtonItem, disconnectItem])
 
         return [modeGroup, chromeGroup, manageGroup]
@@ -555,10 +565,22 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     @objc private func showSetupGuide() {
         // Make sure the tab bar is visible *before* switching tabs — otherwise
         // the user lands on Setup with no way to leave.
-        if #available(iOS 15.0, *) {
-            (tabBarController as? BCTabBarController)?.setTabBarVisible(true, animated: true)
+        if #available(iOS 15.0, *), let bar = tabBarController as? BCTabBarController {
+            bar.setTabBarVisible(true, animated: true)
+            bar.selectedIndex = 1
+            return
         }
-        tabBarController?.selectedIndex = 1
+        presentSetupGuide()
+    }
+
+    /// Opens the setup guide as a sheet. Used on iOS 14, where there is no tab bar.
+    func presentSetupGuide() {
+        present(SetupGuideHostingController(), animated: true)
+    }
+
+    /// Opens Settings as a sheet. Used on iOS 14, where there is no tab bar.
+    private func presentSettings() {
+        present(SettingsHostingController(connect: self), animated: true)
     }
 
     private func toggleNavigationBar() {

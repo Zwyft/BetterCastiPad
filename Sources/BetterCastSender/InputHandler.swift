@@ -5,6 +5,13 @@ import Cocoa
 class InputHandler {
     static let shared = InputHandler()
 
+    /// Every pointer and key event is applied on this queue, never on the main thread.
+    ///
+    /// The Mac's main thread is busy decoding and drawing video, and a move that waits in
+    /// that queue is exactly the cursor lag you feel on the receiving device. Serial, so the
+    /// events keep the order they arrived in.
+    private let queue = DispatchQueue(label: "com.bettercast.input", qos: .userInteractive)
+
     // Per-connection display bounds for multi-display routing
     private var displayBoundsMap: [UUID: CGRect] = [:]
 
@@ -14,11 +21,18 @@ class InputHandler {
     private var fallbackHeight: CGFloat = 1080
 
     func updateDisplayBounds(bounds: CGRect, for connectionId: UUID) {
-        displayBoundsMap[connectionId] = bounds
-        LogManager.shared.log("InputHandler: Updated bounds for connection \(connectionId.uuidString.prefix(8)): \(bounds)")
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.displayBoundsMap[connectionId] = bounds
+            LogManager.shared.log("InputHandler: Updated bounds for connection \(connectionId.uuidString.prefix(8)): \(bounds)")
+        }
     }
 
     func removeDisplayBounds(for connectionId: UUID) {
+        queue.async { [weak self] in self?.releaseConnection(connectionId) }
+    }
+
+    private func releaseConnection(_ connectionId: UUID) {
         displayBoundsMap.removeValue(forKey: connectionId)
         // A device that disconnects mid-drag would otherwise leave its button latched
         // down, and every later move on that connection would post as a drag.
@@ -46,12 +60,15 @@ class InputHandler {
     }
 
     func getDisplayBounds(for connectionId: UUID) -> CGRect {
-        return displayBoundsMap[connectionId] ?? .zero
+        return queue.sync { self.displayBoundsMap[connectionId] ?? .zero }
     }
 
     func removeAllDisplayBounds() {
-        for id in displayBoundsMap.keys { releaseButtons(for: id) }
-        displayBoundsMap.removeAll()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            for id in self.displayBoundsMap.keys { self.releaseButtons(for: id) }
+            self.displayBoundsMap.removeAll()
+        }
     }
     
     func checkAccessibility() {
@@ -68,6 +85,10 @@ class InputHandler {
     private var logThrottle = 0
 
     func handle(event: InputEvent, for connectionId: UUID) {
+        queue.async { [weak self] in self?.apply(event: event, for: connectionId) }
+    }
+
+    private func apply(event: InputEvent, for connectionId: UUID) {
         let bounds: CGRect
         let usingFallback: Bool
         if let b = displayBoundsMap[connectionId] {
@@ -284,6 +305,10 @@ class InputHandler {
     /// (Mission Control / App Exposé / switch space). keyCode is the BetterCast
     /// command code (600..603), not the raw macOS virtual key.
     func postTrackpadShortcut(keyCode: UInt16) {
+        queue.async { [weak self] in self?.applyTrackpadShortcut(keyCode: keyCode) }
+    }
+
+    private func applyTrackpadShortcut(keyCode: UInt16) {
         let virtualKey: CGKeyCode
         let label: String
         switch keyCode {
