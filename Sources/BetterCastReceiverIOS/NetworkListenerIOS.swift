@@ -34,6 +34,11 @@ class NetworkListenerIOS {
     private var tcpListener: NWListener?       // Wi-Fi — reachable by all devices
     private var tcpP2PListener: NWListener?    // AWDL — low-latency for Apple devices
     private var udpListener: NWListener?
+
+    /// Bumped whenever the listeners are replaced. `NWListener.cancel()` is asynchronous
+    /// and the old listener still reports `.cancelled`/`.failed` afterwards; without this,
+    /// a late event from an old listener could cancel the fresh one that replaced it.
+    private var listenerGeneration = 0
     
     private var connectedClients: [NWConnection] = []
     
@@ -293,16 +298,32 @@ class NetworkListenerIOS {
     func applyDeviceNameChange() {
         networkQueue.async { [weak self] in
             guard let self = self else { return }
-            self.tcpListener?.cancel()
+            self.listenerGeneration += 1
+            let generation = self.listenerGeneration
+
+            // Detach the current listeners before cancelling them. Their state handlers
+            // fire later (cancellation is asynchronous), and the identity check in
+            // handleListenerState drops those events once the fields are nil.
+            let oldTCP = self.tcpListener
+            let oldP2P = self.tcpP2PListener
+            let oldUDP = self.udpListener
             self.tcpListener = nil
-            self.tcpP2PListener?.cancel()
             self.tcpP2PListener = nil
-            self.udpListener?.cancel()
             self.udpListener = nil
-            self.startTCP()
-            self.startUDP()
+            oldTCP?.cancel()
+            oldP2P?.cancel()
+            oldUDP?.cancel()
+
             let name = UserDefaults.standard.string(forKey: "customDeviceName") ?? UIDevice.current.name
-            LogManager.shared.log("ReceiverIOS: Re-advertised as '\(name)'")
+            LogManager.shared.log("ReceiverIOS: Re-advertising as '\(name)'")
+
+            // Rebuild after the old sockets had time to release port 51820, or the fixed
+            // port is still busy and the new listener would fall back to a random one.
+            self.networkQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self = self, self.listenerGeneration == generation else { return }
+                self.startTCP()
+                self.startUDP()
+            }
         }
     }
 
@@ -345,8 +366,9 @@ class NetworkListenerIOS {
             }
             listener.service = NWListener.Service(name: deviceName, type: "_bettercast._tcp")
 
-            listener.stateUpdateHandler = { [weak self] state in
-                self?.handleListenerState(state, type: "TCP")
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let listener = listener else { return }
+                self?.handleListenerState(state, type: "TCP", listener: listener)
             }
             listener.newConnectionHandler = { [weak self] connection in
                 LogManager.shared.log("ReceiverIOS (TCP): New connection from \(connection.endpoint)")
@@ -372,8 +394,9 @@ class NetworkListenerIOS {
             let p2pListener = try NWListener(using: p2pParams) // dynamic port — OK for Apple
             p2pListener.service = NWListener.Service(name: "\(deviceName) P2P", type: "_bettercast._tcp")
 
-            p2pListener.stateUpdateHandler = { [weak self] state in
-                self?.handleListenerState(state, type: "TCP-P2P")
+            p2pListener.stateUpdateHandler = { [weak self, weak p2pListener] state in
+                guard let p2pListener = p2pListener else { return }
+                self?.handleListenerState(state, type: "TCP-P2P", listener: p2pListener)
             }
             p2pListener.newConnectionHandler = { [weak self] connection in
                 LogManager.shared.log("ReceiverIOS (TCP-P2P): New AWDL connection from \(connection.endpoint)")
@@ -396,8 +419,9 @@ class NetworkListenerIOS {
             let udpDeviceName = UIDevice.current.name
             listener.service = NWListener.Service(name: udpDeviceName, type: "_bettercast._udp")
             
-            listener.stateUpdateHandler = { [weak self] state in
-                self?.handleListenerState(state, type: "UDP")
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let listener = listener else { return }
+                self?.handleListenerState(state, type: "UDP", listener: listener)
             }
             
             listener.newConnectionHandler = { [weak self] connection in
@@ -412,17 +436,23 @@ class NetworkListenerIOS {
         }
     }
     
-    private func handleListenerState(_ state: NWListener.State, type: String) {
+    private func handleListenerState(_ state: NWListener.State, type: String, listener: NWListener) {
+        // Ignore events from a listener that has already been replaced. Cancellation is
+        // asynchronous, so the old listener reports back after the new one is in place.
+        let isCurrent: Bool
+        switch type {
+        case "TCP": isCurrent = (listener === self.tcpListener)
+        case "TCP-P2P": isCurrent = (listener === self.tcpP2PListener)
+        default: isCurrent = (listener === self.udpListener)
+        }
+        guard isCurrent else { return }
+
+        // A restart scheduled by this listener must not add a second listener after a
+        // rename has already replaced it.
+        let generation = listenerGeneration
         switch state {
         case .ready:
-            let listener: NWListener? = {
-                switch type {
-                case "TCP": return self.tcpListener
-                case "TCP-P2P": return self.tcpP2PListener
-                default: return self.udpListener
-                }
-            }()
-            if let port = listener?.port {
+            if let port = listener.port {
                 LogManager.shared.log("ReceiverIOS (\(type)): Ready on port \(port)")
             } else {
                 LogManager.shared.log("ReceiverIOS (\(type)): Ready")
@@ -452,7 +482,8 @@ class NetworkListenerIOS {
                 self.tcpRestartDelay = min(self.tcpRestartDelay * 2, 30)
                 LogManager.shared.log("ReceiverIOS (TCP): Retrying in \(Int(delay))s")
                 DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.startTCP()
+                    guard let self = self, self.listenerGeneration == generation else { return }
+                    self.startTCP()
                 }
             case "TCP-P2P":
                 // P2P failure is non-critical — just log it
@@ -463,7 +494,8 @@ class NetworkListenerIOS {
                 self.udpListener?.cancel()
                 self.udpListener = nil
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.startUDP()
+                    guard let self = self, self.listenerGeneration == generation else { return }
+                    self.startUDP()
                 }
             }
         default:
