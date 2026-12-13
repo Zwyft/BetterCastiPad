@@ -95,16 +95,8 @@ enum LegacySettingsAlerts {
 
     // MARK: - Presentation
 
-    /// Shows an alert, turned to match the app.
-    ///
-    /// On this iPad the app draws in landscape (view 1366x1024) while an alert is laid out
-    /// in the scene's portrait space and arrives sideways. Rotating it keeps it readable.
     private static func present(_ alert: UIAlertController, from host: UIViewController) {
-        host.present(alert, animated: true) {
-            let landscape = host.view.bounds.width > host.view.bounds.height
-            guard landscape else { return }
-            alert.view.transform = CGAffineTransform(rotationAngle: .pi / 2)
-        }
+        host.present(alert, animated: true)
     }
 
     // MARK: - Helpers
