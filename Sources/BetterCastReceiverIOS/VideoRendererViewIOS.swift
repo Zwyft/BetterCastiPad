@@ -91,13 +91,33 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
     private func setupLayer() {
         videoLayer.videoGravity = .resizeAspectFill // Fill screen by default (like Duet Display)
         // Use timebase for smooth playback (standard remote desktop technique)
-        var controlTimebase: CMTimebase?
-        CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &controlTimebase)
-        if let tb = controlTimebase {
+        if let tb = makeHostTimebase() {
             videoLayer.controlTimebase = tb
             CMTimebaseSetTime(tb, time: CMTime.zero)
             CMTimebaseSetRate(tb, rate: 1.0)
         }
+    }
+
+    /// Creates a host-clock timebase for the display layer.
+    ///
+    /// `CMTimebaseCreateWithSourceClock` is iOS 15+ (renamed from `MasterClock`), and the SDK's
+    /// `CMTimebaseCreateWithMasterClock` is an inline that forwards to it. Referencing either
+    /// one links the iOS 15 symbol, and on iOS 14 the app dies at launch with "Symbol not found:
+    /// _CMTimebaseCreateWithSourceClock". Resolve the symbol at runtime instead, as the Mac
+    /// receiver does.
+    private func makeHostTimebase() -> CMTimebase? {
+        typealias CreateFn = @convention(c) (CFAllocator?, CMClock, UnsafeMutablePointer<CMTimebase?>) -> OSStatus
+        let symbolName: String
+        if #available(iOS 15.0, *) {
+            symbolName = "CMTimebaseCreateWithSourceClock"
+        } else {
+            symbolName = "CMTimebaseCreateWithMasterClock"
+        }
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), symbolName) else { return nil } // -2 = RTLD_DEFAULT
+        let create = unsafeBitCast(sym, to: CreateFn.self)
+        var timebase: CMTimebase?
+        _ = create(kCFAllocatorDefault, CMClockGetHostTimeClock(), &timebase)
+        return timebase
     }
     
     func enqueue(_ sampleBuffer: CMSampleBuffer) {
