@@ -449,7 +449,8 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         let name = deviceNameField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !name.isEmpty else { return }
         UserDefaults.standard.set(name, forKey: "customDeviceName")
-        LogManager.shared.log("ViewController: Device name changed to '\(name)' — restart app to apply")
+        networkListener?.applyDeviceNameChange()
+        LogManager.shared.log("ViewController: Device name changed to '\(name)' — re-advertising")
     }
 
     @objc private func deviceNameReturnPressed() {
@@ -780,7 +781,8 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     func commitDeviceName(_ name: String) {
         UserDefaults.standard.set(name, forKey: "customDeviceName")
         deviceNameField?.text = name
-        LogManager.shared.log("ViewController: Device name changed to '\(name)' — restart app to apply")
+        networkListener?.applyDeviceNameChange()
+        LogManager.shared.log("ViewController: Device name changed to '\(name)' — re-advertising")
     }
 
     func applyAspectFill(_ fill: Bool) {

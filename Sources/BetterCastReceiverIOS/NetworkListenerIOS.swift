@@ -285,6 +285,27 @@ class NetworkListenerIOS {
         }
     }
 
+    /// Re-register the Bonjour services after the device name changes.
+    ///
+    /// The advertised name is fixed when a listener starts, so the old code asked the user
+    /// to restart the app. Cancelling and rebuilding the listeners applies the name at
+    /// once; established streams keep their connections.
+    func applyDeviceNameChange() {
+        networkQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.tcpListener?.cancel()
+            self.tcpListener = nil
+            self.tcpP2PListener?.cancel()
+            self.tcpP2PListener = nil
+            self.udpListener?.cancel()
+            self.udpListener = nil
+            self.startTCP()
+            self.startUDP()
+            let name = UserDefaults.standard.string(forKey: "customDeviceName") ?? UIDevice.current.name
+            LogManager.shared.log("ReceiverIOS: Re-advertised as '\(name)'")
+        }
+    }
+
     private func reconnect() {
         cancelActiveDial()
         let toCancel = connectedClients
@@ -503,25 +524,49 @@ class NetworkListenerIOS {
     private var lastVideoDecodeStart: UInt64?
     private var videoTimingCount = 0
 
+    /// Largest frame the receiver accepts. A corrupt length must not park the socket
+    /// waiting for a body that will never come.
+    private static let maxFrameLength = 64 << 20
+
     private func receiveTCP(on connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] content, contentContext, isComplete, error in
+        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] content, _, isComplete, error in
+            guard let self = self else { return }
             if let error = error {
-                LogManager.shared.log("ReceiverIOS (TCP): Error \(error)")
+                LogManager.shared.log("ReceiverIOS (TCP): Receive error \(error) — closing connection")
+                connection.cancel()
                 return
             }
 
-            if let content = content, content.count == 4 {
-                let length = content.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-                let bodyLength = Int(length)
-
-                connection.receive(minimumIncompleteLength: bodyLength, maximumLength: bodyLength) { body, bodyContext, isComplete, error in
-                    if let body = body, !body.isEmpty {
-                        self?.handleReceivedBody(body, connection: connection)
-                    }
-                    self?.receiveTCP(on: connection)
+            guard let content = content, content.count == 4 else {
+                // A closed stream reports no bytes forever. Calling receive again here used
+                // to spin this callback at full speed after the sender disconnected.
+                if isComplete {
+                    LogManager.shared.log("ReceiverIOS (TCP): Sender closed the connection")
+                    connection.cancel()
+                } else {
+                    self.receiveTCP(on: connection)
                 }
-            } else {
-                 self?.receiveTCP(on: connection)
+                return
+            }
+
+            let length = content.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            let bodyLength = Int(length)
+            guard bodyLength > 0 && bodyLength <= NetworkListenerIOS.maxFrameLength else {
+                LogManager.shared.log("ReceiverIOS (TCP): Bad frame length \(bodyLength) — closing connection")
+                connection.cancel()
+                return
+            }
+
+            connection.receive(minimumIncompleteLength: bodyLength, maximumLength: bodyLength) { body, _, isComplete, error in
+                if error == nil, let body = body, !body.isEmpty {
+                    self.handleReceivedBody(body, connection: connection)
+                }
+                if error != nil || (isComplete && (body?.isEmpty ?? true)) {
+                    LogManager.shared.log("ReceiverIOS (TCP): Stream ended while reading a frame")
+                    connection.cancel()
+                    return
+                }
+                self.receiveTCP(on: connection)
             }
         }
     }
@@ -633,15 +678,35 @@ class NetworkListenerIOS {
             }
         }
     }
-    
+
+    private var heartbeatCount = 0
+
     private func sendHeartbeat() {
-        LogManager.shared.log("ReceiverIOS: Sending heartbeat (keyCode 888)")
-        // Send a simple heartbeat message (empty input event with type .command and keyCode 888)
-        let heartbeat = InputEvent(
-            type: .command,
-            keyCode: 888 // Special code for heartbeat
-        )
-        sendInputEvent(heartbeat)
+        // The heartbeat is a keep-alive, not a user action: send it once and keep the log
+        // to one line a minute. Logging every beat filled the console with two lines a
+        // second while the link was idle.
+        heartbeatCount += 1
+        if heartbeatCount % 120 == 1 {
+            LogManager.shared.log("ReceiverIOS: Heartbeat \(heartbeatCount) (\(connectedClients.count) client(s))")
+        }
+        sendOnce(InputEvent(type: .command, keyCode: 888))
+    }
+
+    /// Send one packet to every client, with no retries. Used for keep-alives, which do
+    /// not need the triple send that protects a user's click.
+    private func sendOnce(_ event: InputEvent) {
+        guard let data = try? JSONEncoder().encode(event) else { return }
+        var packet = Data()
+        var length32 = UInt32(data.count).bigEndian
+        packet.append(Data(bytes: &length32, count: 4))
+        packet.append(data)
+
+        networkQueue.async { [weak self] in
+            guard let self = self else { return }
+            for connection in self.connectedClients {
+                connection.send(content: packet, completion: .contentProcessed { _ in })
+            }
+        }
     }
     
     func sendInputEvent(_ event: InputEvent) {

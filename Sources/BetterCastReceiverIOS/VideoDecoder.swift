@@ -31,6 +31,10 @@ class VideoDecoder {
     /// caching it for the life of the process is the bug that blanked the Android
     /// receiver when the sender switched codec mid-session.
     private var streamIsHevc: Bool?
+
+    /// Set when VPS/SPS/PPS arrive with new bytes, so the format description and the
+    /// decoding session are rebuilt once instead of on every frame.
+    private var formatDescriptionStale = true
     
     private var timeOffset: Double = 0
     
@@ -73,12 +77,13 @@ class VideoDecoder {
             }
 
             if streamIsHevc == true {
-                if hevcType == 32 { vps = videoData.subdata(in: offset+4 ..< offset+4+naluLen) }
-                else if hevcType == 33 { sps = videoData.subdata(in: offset+4 ..< offset+4+naluLen) }
-                else if hevcType == 34 { pps = videoData.subdata(in: offset+4 ..< offset+4+naluLen) }
+                if hevcType >= 32 && hevcType <= 34 {
+                    storeParameterSet(videoData.subdata(in: offset+4 ..< offset+4+naluLen), type: Int(hevcType))
+                }
             } else if streamIsHevc == false {
-                if h264Type == 7 { sps = videoData.subdata(in: offset+4 ..< offset+4+naluLen) }
-                else if h264Type == 8 { pps = videoData.subdata(in: offset+4 ..< offset+4+naluLen) }
+                if h264Type == 7 || h264Type == 8 {
+                    storeParameterSet(videoData.subdata(in: offset+4 ..< offset+4+naluLen), type: Int(h264Type))
+                }
             }
 
             offset += 4 + naluLen
@@ -91,12 +96,25 @@ class VideoDecoder {
         }
     }
     
+    /// Keep the newest parameter set, and mark the configuration stale only when the
+    /// bytes changed. Every IDR repeats VPS/SPS/PPS unchanged, so comparing is cheap and
+    /// rebuilding the format description for identical bytes is pure waste.
+    private func storeParameterSet(_ data: Data, type: Int) {
+        switch type {
+        case 32: if vps != data { vps = data; formatDescriptionStale = true }
+        case 33, 7: if sps != data { sps = data; formatDescriptionStale = true }
+        case 34, 8: if pps != data { pps = data; formatDescriptionStale = true }
+        default: break
+        }
+    }
+
     /// Tear everything down for a codec change so the new stream configures cleanly.
     private func switchCodec(hevc: Bool) {
         if streamIsHevc != nil {
             LogManager.shared.log("VideoDecoder: Stream codec changed to \(hevc ? "H.265" : "H.264") — reconfiguring")
         }
         streamIsHevc = hevc
+        formatDescriptionStale = true
         if let session = decompressionSession { VTDecompressionSessionInvalidate(session) }
         decompressionSession = nil
         formatDescription = nil
@@ -110,6 +128,17 @@ class VideoDecoder {
         let hevc = streamIsHevc == true
         // HEVC cannot configure without its VPS; H.264 has no such set.
         if hevc && vps == nil { return }
+
+        // Rebuild only when the parameter sets changed. This used to run for every
+        // decoded frame: a CF allocation plus a full SPS parse at up to 60 Hz.
+        guard formatDescription == nil || formatDescriptionStale else { return }
+
+        // A new format description replaces the old session, including a dimension change.
+        if let oldSession = decompressionSession {
+            VTDecompressionSessionInvalidate(oldSession)
+            decompressionSession = nil
+            timeOffset = 0
+        }
 
         let parameterSets = hevc ? [vps!, sps, pps] : [sps, pps]
         let parameterSetPointers = parameterSets.map { ($0 as NSData).bytes.bindMemory(to: UInt8.self, capacity: $0.count) }
@@ -142,24 +171,13 @@ class VideoDecoder {
             LogManager.shared.log("VideoDecoder: Failed to create format description \(status)")
             return
         }
-        
-        // Detect dimension changes (orientation switch) — recreate session
-        var needsNewSession = (decompressionSession == nil)
-        if let oldFormat = self.formatDescription, decompressionSession != nil {
-            let oldDim = CMVideoFormatDescriptionGetDimensions(oldFormat)
-            let newDim = CMVideoFormatDescriptionGetDimensions(formatDesc)
-            if oldDim.width != newDim.width || oldDim.height != newDim.height {
-                LogManager.shared.log("VideoDecoder: Dimensions changed \(oldDim.width)x\(oldDim.height) -> \(newDim.width)x\(newDim.height), recreating session")
-                VTDecompressionSessionInvalidate(decompressionSession!)
-                decompressionSession = nil
-                timeOffset = 0
-                needsNewSession = true
-            }
-        }
 
         self.formatDescription = formatDesc
+        self.formatDescriptionStale = false
 
-        if needsNewSession {
+        if decompressionSession == nil {
+            let dim = CMVideoFormatDescriptionGetDimensions(formatDesc)
+            LogManager.shared.log("VideoDecoder: Session configuring for \(dim.width)x\(dim.height) \(hevc ? "HEVC" : "H.264")")
             let decoderSpecification: [String: Any] = [:]
 
             let destinationImageBufferAttributes: [String: Any] = [
