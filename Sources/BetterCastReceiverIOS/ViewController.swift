@@ -99,21 +99,7 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        SceneDelegate.logGeometry("appear", window: view.window)
-    }
-
-    private var lastLoggedViewSize: CGSize = .zero
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        guard lastLoggedViewSize != view.bounds.size else { return }
-        lastLoggedViewSize = view.bounds.size
-        SceneDelegate.logGeometry("layout", window: view.window)
-    }
-
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        LogManager.shared.log("ViewController: transition to \(Int(size.width))x\(Int(size.height))")
+                SceneDelegate.logGeometry("appear", window: view.window)
     }
 
     // MARK: - Onboarding
