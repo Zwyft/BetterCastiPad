@@ -7,7 +7,7 @@ let package = Package(
     name: "BetterCast",
     platforms: [
         .macOS(.v13), // ScreenCaptureKit needs 12.3+; NavigationSplitView needs 13.0
-        .iOS(.v15)    // Receiver needs 15.0: UIMenu/UIAction (14+) and the Info.plist say 15
+        .iOS(.v14)    // Receiver runs on iOS 14+; the iOS 15 UI is gated at runtime
     ],
     products: [
         .executable(name: "BetterCastSender", targets: ["BetterCastSender"]),

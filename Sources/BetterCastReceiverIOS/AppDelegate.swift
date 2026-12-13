@@ -33,6 +33,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     /// Root screen for a fresh window: onboarding on first run, receiver UI afterwards.
     static func makeRootViewController() -> UIViewController {
+        if #available(iOS 15.0, *) {
+            return makeTabbedRootViewController()
+        }
+        // The tab-bar shell, onboarding and the Settings/SetupGuide SwiftUI screens
+        // need iOS 15. On iOS 14 the core receiver screen runs on its own.
+        LogManager.shared.log("AppDelegate: iOS 14 — using the core receiver screen")
+        return ViewController()
+    }
+
+    @available(iOS 15.0, *)
+    private static func makeTabbedRootViewController() -> UIViewController {
         // Screenshot automation: jump straight to a tab, skipping onboarding.
         let presetTab = UserDefaults.standard.integer(forKey: "screenshot_force_tab")
         if presetTab > 0 {
@@ -50,6 +61,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     /// Cross-dissolve the active window from onboarding to the receiver UI.
+    @available(iOS 15.0, *)
     private static func swapToReceiver() {
         let window = UIApplication.shared.connectedScenes
             .compactMap { ($0.delegate as? SceneDelegate)?.window }
