@@ -22,6 +22,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
 
         LogManager.shared.log("SceneDelegate: window attached on iOS \(UIDevice.current.systemVersion)")
+        Self.logGeometry("scene connect", window: window)
 
         // Deep links delivered at cold launch arrive here, not via openURLContexts.
         if let url = connectionOptions.urlContexts.first?.url {
@@ -31,6 +32,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         if let url = URLContexts.first?.url { handle(url) }
+    }
+
+    /// One line with every space the app draws in.
+    ///
+    /// A rotated alert and a rotated window look the same on screen, and this line tells
+    /// them apart: the window keeps the scene's bounds, the view keeps the window's.
+    static func logGeometry(_ when: String, window: UIWindow?) {
+        let scene = window?.windowScene
+        let view = window?.rootViewController?.view
+        let screen = UIScreen.main
+        let show: (CGRect?) -> String = { rect in
+            guard let rect = rect else { return "nil" }
+            return "\(Int(rect.width))x\(Int(rect.height))\(rect.origin == .zero ? "" : "@\(Int(rect.origin.x)),\(Int(rect.origin.y))")"
+        }
+        let winOrigin = window?.frame.origin ?? .zero
+        LogManager.shared.log("Geometry \(when): view=\(show(view?.bounds)) win=\(show(window?.bounds))@\(Int(winOrigin.x)),\(Int(winOrigin.y)) sceneBounds=\(show(scene?.coordinateSpace.bounds)) sceneOrient=\(scene?.interfaceOrientation.rawValue ?? -1) supported=\(window?.rootViewController?.supportedInterfaceOrientations.rawValue ?? 0) screen=\(show(screen.bounds)) device=\(UIDevice.current.orientation.rawValue)")
     }
 
     /// `bettercast://setup` / `://settings` — used by the screenshot automation

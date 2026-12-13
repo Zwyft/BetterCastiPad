@@ -87,6 +87,7 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     }
 
     @objc private func orientationChanged() {
+        SceneDelegate.logGeometry("rotation", window: view.window)
         let orientation = UIDevice.current.orientation
         // Only respond to flat orientations that change the layout
         guard orientation == .portrait || orientation == .landscapeLeft || orientation == .landscapeRight || orientation == .portraitUpsideDown else { return }
@@ -94,6 +95,11 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.sendScreenInfo()
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        SceneDelegate.logGeometry("appear", window: view.window)
     }
 
     // MARK: - Onboarding
