@@ -25,6 +25,17 @@ jobs:
         working-directory: moonlight
         run: xcodebuild -list
 
+      - name: Patch the prefix header for the new SDK
+        working-directory: moonlight
+        run: |
+          # The bundled OpenSSL headers use time_t before this SDK declares it.
+          PCH=$(find . -name 'Limelight-Prefix.pch' | head -1)
+          echo "PCH: $PCH"
+          sed -i '' '1i\
+          #include <sys/types.h>
+          ' "$PCH"
+          head -3 "$PCH"
+
       - name: Build for device
         working-directory: moonlight
         run: |
