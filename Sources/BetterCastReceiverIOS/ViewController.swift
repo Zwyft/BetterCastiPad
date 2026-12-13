@@ -492,53 +492,63 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     /// rebuilds the menu body each time the user opens it, so toggles always
     /// show the right checkmarks without manual title updates.
     private func makeSettingsMenu() -> UIMenu {
-        let deferred = UIDeferredMenuElement.uncached { [weak self] completion in
-            guard let self = self else { completion([]); return }
-
-            let cursorOn = (self.renderer?.inputMode == .cursor)
-            let inputItem = UIAction(
-                title: cursorOn ? "Cursor Mode" : "Touch Mode",
-                image: UIImage(systemName: cursorOn ? "cursorarrow.motionlines" : "hand.tap"),
-                state: cursorOn ? .on : .off
-            ) { [weak self] _ in self?.toggleInputMode() }
-
-            let fillOn = (self.renderer?.isAspectFill ?? true)
-            let displayItem = UIAction(
-                title: fillOn ? "Fill Screen" : "Fit Screen",
-                image: UIImage(systemName: fillOn ? "rectangle.fill" : "rectangle"),
-                state: fillOn ? .on : .off
-            ) { [weak self] _ in self?.toggleDisplayMode() }
-
-            let navVisible = (self.tabBarController?.tabBar.isHidden == false)
-            let navItem = UIAction(
-                title: navVisible ? "Hide Navigation" : "Show Navigation",
-                image: UIImage(systemName: navVisible ? "rectangle.bottomthird.inset.filled" : "rectangle"),
-                state: navVisible ? .on : .off
-            ) { [weak self] _ in self?.toggleNavigationBar() }
-
-            let setupItem = UIAction(
-                title: "Setup Guide",
-                image: UIImage(systemName: "questionmark.circle")
-            ) { [weak self] _ in self?.showSetupGuide() }
-
-            let hideButtonItem = UIAction(
-                title: "Hide Settings Button",
-                image: UIImage(systemName: "eye.slash")
-            ) { [weak self] _ in self?.hideSettingsButton() }
-
-            let disconnectItem = UIAction(
-                title: "Disconnect",
-                image: UIImage(systemName: "xmark.circle.fill"),
-                attributes: .destructive
-            ) { [weak self] _ in self?.disconnectTapped() }
-
-            let modeGroup = UIMenu(options: .displayInline, children: [inputItem, displayItem])
-            let chromeGroup = UIMenu(options: .displayInline, children: [navItem, setupItem])
-            let manageGroup = UIMenu(options: .displayInline, children: [hideButtonItem, disconnectItem])
-
-            completion([modeGroup, chromeGroup, manageGroup])
+        let provider: ([UIMenuElement]) -> Void = { [weak self] completion in
+            completion(self?.settingsMenuChildren() ?? [])
+        }
+        let deferred: UIMenuElement
+        if #available(iOS 15.0, *) {
+            deferred = UIDeferredMenuElement.uncached(provider)
+        } else {
+            // iOS 14 has the deferred element, but not the uncached variant.
+            deferred = UIDeferredMenuElement(provider)
         }
         return UIMenu(title: "BetterCast", children: [deferred])
+    }
+
+    /// Items for the settings menu, built from current state each time it opens.
+    private func settingsMenuChildren() -> [UIMenuElement] {
+        let cursorOn = (self.renderer?.inputMode == .cursor)
+        let inputItem = UIAction(
+            title: cursorOn ? "Cursor Mode" : "Touch Mode",
+            image: UIImage(systemName: cursorOn ? "cursorarrow.motionlines" : "hand.tap"),
+            state: cursorOn ? .on : .off
+        ) { [weak self] _ in self?.toggleInputMode() }
+
+        let fillOn = (self.renderer?.isAspectFill ?? true)
+        let displayItem = UIAction(
+            title: fillOn ? "Fill Screen" : "Fit Screen",
+            image: UIImage(systemName: fillOn ? "rectangle.fill" : "rectangle"),
+            state: fillOn ? .on : .off
+        ) { [weak self] _ in self?.toggleDisplayMode() }
+
+        let navVisible = (self.tabBarController?.tabBar.isHidden == false)
+        let navItem = UIAction(
+            title: navVisible ? "Hide Navigation" : "Show Navigation",
+            image: UIImage(systemName: navVisible ? "rectangle.bottomthird.inset.filled" : "rectangle"),
+            state: navVisible ? .on : .off
+        ) { [weak self] _ in self?.toggleNavigationBar() }
+
+        let setupItem = UIAction(
+            title: "Setup Guide",
+            image: UIImage(systemName: "questionmark.circle")
+        ) { [weak self] _ in self?.showSetupGuide() }
+
+        let hideButtonItem = UIAction(
+            title: "Hide Settings Button",
+            image: UIImage(systemName: "eye.slash")
+        ) { [weak self] _ in self?.hideSettingsButton() }
+
+        let disconnectItem = UIAction(
+            title: "Disconnect",
+            image: UIImage(systemName: "xmark.circle.fill"),
+            attributes: .destructive
+        ) { [weak self] _ in self?.disconnectTapped() }
+
+        let modeGroup = UIMenu(options: .displayInline, children: [inputItem, displayItem])
+        let chromeGroup = UIMenu(options: .displayInline, children: [navItem, setupItem])
+        let manageGroup = UIMenu(options: .displayInline, children: [hideButtonItem, disconnectItem])
+
+        return [modeGroup, chromeGroup, manageGroup]
     }
 
     @objc private func showSetupGuide() {
