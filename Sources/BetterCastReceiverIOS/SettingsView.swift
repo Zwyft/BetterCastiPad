@@ -435,10 +435,21 @@ private struct DeviceNameFieldModifiers: ViewModifier {
     }
 }
 
+/// Late-bound reference to the hosting controller.
+///
+/// The root view is built once, in `init`. Setting `rootView` a second time from inside
+/// `init` is what the iOS 15 build did, and on iOS 14 it crashes SwiftUI while the first
+/// frame is laid out. Filling this box after `super.init` gives the view its host without
+/// rebuilding it.
+final class SettingsHostBox {
+    weak var host: SettingsHostingController?
+}
+
 final class SettingsHostingController: UIHostingController<SettingsView> {
     private weak var connect: ViewController?
     private let appVersion: String
     private let buildNumber: String
+    private let hostBox = SettingsHostBox()
 
     init(connect: ViewController) {
         self.connect = connect
@@ -450,15 +461,10 @@ final class SettingsHostingController: UIHostingController<SettingsView> {
             connect: connect,
             appVersion: self.appVersion,
             buildNumber: self.buildNumber,
-            host: nil
+            host: hostBox
         ))
 
-        rootView = SettingsHostingController.makeRootView(
-            connect: connect,
-            appVersion: appVersion,
-            buildNumber: buildNumber,
-            host: self
-        )
+        hostBox.host = self
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) {
@@ -474,7 +480,7 @@ final class SettingsHostingController: UIHostingController<SettingsView> {
             connect: connect,
             appVersion: appVersion,
             buildNumber: buildNumber,
-            host: self
+            host: hostBox
         )
     }
 
@@ -482,10 +488,13 @@ final class SettingsHostingController: UIHostingController<SettingsView> {
         connect: ViewController,
         appVersion: String,
         buildNumber: String,
-        host: SettingsHostingController?
+        host box: SettingsHostBox
     ) -> SettingsView {
-        let switchToConnect: () -> Void = { [weak host] in
-            guard let host = host else { return }
+        let switchToConnect: () -> Void = { [weak box, weak connect] in
+            guard let host = box?.host else {
+                connect?.dismiss(animated: true)
+                return
+            }
             if let tabs = host.tabBarController {
                 tabs.selectedIndex = 0
             } else {
@@ -493,8 +502,11 @@ final class SettingsHostingController: UIHostingController<SettingsView> {
                 host.dismiss(animated: true)
             }
         }
-        let switchToSetup: () -> Void = { [weak host, weak connect] in
-            guard let host = host else { return }
+        let switchToSetup: () -> Void = { [weak box, weak connect] in
+            guard let host = box?.host else {
+                connect?.presentSetupGuide()
+                return
+            }
             if let tabs = host.tabBarController {
                 tabs.selectedIndex = 1
             } else {
