@@ -13,7 +13,7 @@ private class SenderButton: UIButton {
 }
 
 // Receiver screen (tab-bar shell, SF Symbols, UIMenu/UIDeferredMenuElement).
-class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
+class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate, UITextFieldDelegate {
 
     private var renderer: VideoRendererViewIOS!
 
@@ -174,6 +174,7 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
             string: "e.g. Stephen's iPhone",
             attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.25)]
         )
+        deviceNameField.delegate = self
         deviceNameField.addTarget(self, action: #selector(deviceNameChanged), for: .editingDidEnd)
         deviceNameField.addTarget(self, action: #selector(deviceNameReturnPressed), for: .editingDidEndOnExit)
         deviceNameField.translatesAutoresizingMaskIntoConstraints = false
@@ -455,6 +456,13 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
 
     @objc private func deviceNameReturnPressed() {
         deviceNameField.resignFirstResponder()
+    }
+
+    /// The keyboard's Done key asks the delegate first. With no delegate the field stayed
+    /// focused, so `editingDidEnd` never ran and a new device name was never saved.
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
     }
 
     // MARK: - Settings Button (floating gear, opens UIMenu)
