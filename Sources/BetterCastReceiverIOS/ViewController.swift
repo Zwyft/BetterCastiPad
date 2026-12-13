@@ -42,6 +42,7 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         renderer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         renderer.inputDelegate = self
         view.addSubview(renderer)
+        _ = geometryLabel // added to the view by its own initialiser
 
         // 2. Setup Onboarding Screen
         setupOnboarding()
@@ -738,6 +739,32 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
         networkListener?.connectToSender(target)
     }
     
+    // MARK: - Layout debug
+
+    /// Shown in the corner until the iOS 14 rotation problem is understood: the real
+    /// geometry is the only way to tell which space the app is drawn in.
+    private lazy var geometryLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .systemYellow
+        label.numberOfLines = 0
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.7)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
+        ])
+        return label
+    }()
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard geometryLabel.superview != nil else { return }
+        let win = view.window
+        geometryLabel.text = "view \(Int(view.bounds.width))x\(Int(view.bounds.height)) win \(Int(win?.bounds.width ?? 0))x\(Int(win?.bounds.height ?? 0)) scene \(win?.windowScene?.interfaceOrientation.rawValue ?? -1) screen \(Int(UIScreen.main.bounds.width))x\(Int(UIScreen.main.bounds.height))"
+    }
+
     // MARK: - InputDelegate
     
     func didTriggerInput(_ event: InputEvent) {
