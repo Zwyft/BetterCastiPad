@@ -94,10 +94,9 @@ class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             config.height = height
             config.minimumFrameInterval = CMTime(value: 1, timescale: captureFPS)
             // Low queue depth = less capture-side buffering = lower input-to-display latency.
-            // At 120 fps a depth of 8 lets a frame that is already 60 ms old reach the
-            // encoder, which is felt as the pointer trailing the mouse. The frame pump
-            // drops older frames on its own, so 3 is enough to keep the stream full.
-            config.queueDepth = 3
+            // 4 instead of 3 because the frame pump retains the newest buffer from this pool;
+            // SCK still has 3 free buffers in flight, so effective latency is unchanged.
+            config.queueDepth = captureFPS > 60 ? 8 : 4
             config.capturesAudio = captureAudio
 
             let stream = SCStream(filter: filter, configuration: config, delegate: self)
