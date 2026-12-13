@@ -9,6 +9,9 @@ import UIKit
 final class LegacySettingsViewController: UIViewController {
 
     private weak var connect: ViewController?
+    /// Called when the screen should go away. Set when it is shown as a child panel;
+    /// without it the screen dismisses itself.
+    var onClose: (() -> Void)?
     private let scroll = UIScrollView()
     private let stack = UIStackView()
 
@@ -59,8 +62,7 @@ final class LegacySettingsViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let win = view.window
-        LogManager.shared.log("LegacySettings: view=\(view.bounds.size) window=\(win?.bounds.size ?? .zero) orientation=\(win?.windowScene?.interfaceOrientation.rawValue ?? -1)")
+        NSLog("BetterCast LegacySettings: %@", geometryText())
     }
 
     /// Shown under the title while the iOS 14 layout is being fixed, so the real
@@ -259,7 +261,11 @@ final class LegacySettingsViewController: UIViewController {
     // MARK: - Actions
 
     @objc private func closeTapped() {
-        dismiss(animated: true)
+        if let onClose = onClose {
+            onClose()
+        } else {
+            dismiss(animated: true)
+        }
     }
 
     @objc private func deviceNameChanged(_ field: UITextField) {
@@ -284,13 +290,12 @@ final class LegacySettingsViewController: UIViewController {
 
     @objc private func disconnectTapped() {
         connect?.disconnectAndRestore()
-        dismiss(animated: true)
+        closeTapped()
     }
 
     @objc private func setupGuideTapped() {
-        dismiss(animated: true) { [weak self] in
-            self?.connect?.presentSetupGuide()
-        }
+        // ViewController swaps the panel; it closes this screen itself.
+        connect?.presentSetupGuide()
     }
 
     @objc private func aboutTapped() {
@@ -307,7 +312,7 @@ final class LegacySettingsViewController: UIViewController {
 
     @objc private func hideButtonTapped() {
         connect?.hideSettingsButtonFromSibling()
-        dismiss(animated: true)
+        closeTapped()
     }
 }
 
@@ -320,6 +325,8 @@ extension LegacySettingsViewController: UITextFieldDelegate {
 
 /// Setup guide for iOS 14, where there is no tab bar and the SwiftUI guide cannot draw.
 final class LegacySetupGuideViewController: UIViewController {
+
+    var onClose: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -373,7 +380,11 @@ final class LegacySetupGuideViewController: UIViewController {
     }
 
     @objc private func closeTapped() {
-        dismiss(animated: true)
+        if let onClose = onClose {
+            onClose()
+        } else {
+            dismiss(animated: true)
+        }
     }
 }
 #endif
