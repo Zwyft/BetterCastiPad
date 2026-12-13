@@ -582,7 +582,11 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
             if #available(iOS 15.0, *) {
                 self.present(SetupGuideHostingController(), animated: true)
             } else {
-                self.present(LegacySetupGuideViewController(), animated: true)
+                // Full screen: an iPad sheet lays itself out in portrait here, so its
+                // content came out rotated against the landscape window.
+                let guide = LegacySetupGuideViewController()
+                guide.modalPresentationStyle = .fullScreen
+                self.present(guide, animated: true)
             }
         }
     }
@@ -594,7 +598,9 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
             if #available(iOS 15.0, *) {
                 self.present(SettingsHostingController(connect: self), animated: true)
             } else {
-                self.present(LegacySettingsViewController(connect: self), animated: true)
+                let settings = LegacySettingsViewController(connect: self)
+                settings.modalPresentationStyle = .fullScreen
+                self.present(settings, animated: true)
             }
         }
     }
