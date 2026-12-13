@@ -21,10 +21,6 @@ jobs:
           submodules: recursive
           path: moonlight
 
-      - name: Fetch prebuilt dependencies
-        working-directory: moonlight
-        run: python3 setup-deps.py
-
       - name: Show schemes
         working-directory: moonlight
         run: xcodebuild -list
