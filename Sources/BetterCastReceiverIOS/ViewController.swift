@@ -575,12 +575,20 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
 
     /// Opens the setup guide as a sheet. Used on iOS 14, where there is no tab bar.
     func presentSetupGuide() {
-        present(SetupGuideHostingController(), animated: true)
+        // Present on the next runloop turn: these are called from a UIMenu action, and
+        // presenting while the menu is still dismissing crashes on iOS 14.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.presentedViewController == nil else { return }
+            self.present(SetupGuideHostingController(), animated: true)
+        }
     }
 
     /// Opens Settings as a sheet. Used on iOS 14, where there is no tab bar.
     private func presentSettings() {
-        present(SettingsHostingController(connect: self), animated: true)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.presentedViewController == nil else { return }
+            self.present(SettingsHostingController(connect: self), animated: true)
+        }
     }
 
     private func toggleNavigationBar() {
