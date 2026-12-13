@@ -716,6 +716,14 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate, 
         // Receiver doesn't handle input from sender usually, but protocol demands conformance
     }
 
+    /// The last sender went away. Put the connect screen back so the next sender can be
+    /// picked, and so a stray TCP probe cannot leave a black video surface up for good.
+    func networkListenerDidDisconnect(_ listener: NetworkListenerIOS) {
+        guard isConnected else { return }
+        LogManager.shared.log("ViewController: Sender disconnected — restoring connect screen")
+        restoreOnboarding()
+    }
+
     func networkListener(_ listener: NetworkListenerIOS, didUpdateDiscoveredSenders senders: [DiscoveredSender]) {
         guard let sendersStack = sendersStack else { return }
         // Clear and rebuild — small list, this is fine

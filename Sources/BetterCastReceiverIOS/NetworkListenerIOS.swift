@@ -9,10 +9,13 @@ protocol NetworkListenerDelegate: AnyObject {
     func networkListener(_ listener: NetworkListenerIOS, didReceiveInput event: InputEvent) // If we were receiving input
     /// Called whenever the discovered Mac-sender list changes. Optional.
     func networkListener(_ listener: NetworkListenerIOS, didUpdateDiscoveredSenders senders: [DiscoveredSender])
+    /// Called when the last sender connection has gone away. Optional.
+    func networkListenerDidDisconnect(_ listener: NetworkListenerIOS)
 }
 
 extension NetworkListenerDelegate {
     func networkListener(_ listener: NetworkListenerIOS, didUpdateDiscoveredSenders senders: [DiscoveredSender]) {}
+    func networkListenerDidDisconnect(_ listener: NetworkListenerIOS) {}
 }
 
 /// A Mac sender discovered via Bonjour (`_bettercast-sender._tcp`).
@@ -543,10 +546,21 @@ class NetworkListenerIOS {
     }
     
     private func removeConnection(_ connection: NWConnection) {
-        if let index = connectedClients.firstIndex(where: { $0 === connection }) {
-            connectedClients.remove(at: index)
-        }
         connectionFormat.removeValue(forKey: ObjectIdentifier(connection))
+
+        // Only a connection that was really in the list can end the session. The
+        // intentional teardowns (user Disconnect, audio-toggle reconnect) empty the list
+        // before they cancel, so their late cancellation events land here as no-ops and
+        // do not send the UI back to the connect screen mid-reconnect.
+        guard let index = connectedClients.firstIndex(where: { $0 === connection }) else { return }
+        connectedClients.remove(at: index)
+
+        guard connectedClients.isEmpty else { return }
+        LogManager.shared.log("ReceiverIOS: Last connection closed — back to the connect screen")
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.delegate?.networkListenerDidDisconnect(self)
+        }
     }
     
     // Per-connection framing format: nil = not yet detected, true = type-byte (desktop), false = legacy (Swift/Android)
