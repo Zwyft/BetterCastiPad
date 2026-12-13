@@ -60,6 +60,11 @@ class NetworkListenerIOS {
     
     // Stats
     private var udpPacketsReceived = 0
+
+    /// Connections that have delivered at least one frame. A socket that connects and
+    /// sends nothing (a port probe, a sender that crashed on start) is dropped after a
+    /// few seconds instead of leaving the video screen up forever.
+    private var connectionsWithMedia: Set<ObjectIdentifier> = []
     
     // Heartbeat
     private var heartbeatTimer: Timer?
@@ -282,6 +287,7 @@ class NetworkListenerIOS {
         cancelActiveDial()
         let toCancel = connectedClients
         connectedClients.removeAll()
+        connectionsWithMedia.removeAll()
         connectionFormat.removeAll()
         for conn in toCancel {
             conn.cancel()
@@ -334,6 +340,7 @@ class NetworkListenerIOS {
         cancelActiveDial()
         let toCancel = connectedClients
         connectedClients.removeAll()
+        connectionsWithMedia.removeAll()
         connectionFormat.removeAll()
         for conn in toCancel {
             conn.cancel()
@@ -532,6 +539,7 @@ class NetworkListenerIOS {
                     self.receiveUDP(on: connection)
                 } else {
                     self.receiveTCP(on: connection)
+                    self.scheduleFirstFrameWatchdog(for: connection)
                 }
             case .failed(let error):
                 LogManager.shared.log("ReceiverIOS: Connection failed \(error)")
@@ -545,7 +553,23 @@ class NetworkListenerIOS {
         connection.start(queue: networkQueue)
     }
     
+    /// Drop a TCP connection that never sent a frame. A probe only completes the TCP
+    /// handshake, so nothing else would ever end its session.
+    private func scheduleFirstFrameWatchdog(for connection: NWConnection) {
+        // Ten seconds is far longer than a real sender needs to send its first frame,
+        // yet short enough that a probe cannot leave the app stuck.
+        networkQueue.asyncAfter(deadline: .now() + 10.0) { [weak self, weak connection] in
+            guard let self = self, let connection = connection else { return }
+            let id = ObjectIdentifier(connection)
+            guard self.connectedClients.contains(where: { $0 === connection }),
+                  !self.connectionsWithMedia.contains(id) else { return }
+            LogManager.shared.log("ReceiverIOS: No media after 10s — dropping connection that sent nothing")
+            connection.cancel()
+        }
+    }
+
     private func removeConnection(_ connection: NWConnection) {
+        connectionsWithMedia.remove(ObjectIdentifier(connection))
         connectionFormat.removeValue(forKey: ObjectIdentifier(connection))
 
         // Only a connection that was really in the list can end the session. The
@@ -619,6 +643,9 @@ class NetworkListenerIOS {
 
     private func handleReceivedBody(_ body: Data, connection: NWConnection) {
         let connId = ObjectIdentifier(connection)
+        if connectionsWithMedia.insert(connId).inserted {
+            LogManager.shared.log("ReceiverIOS: First frame from \(connection.endpoint)")
+        }
         let firstByte = body[body.startIndex]
 
         // Auto-detect framing on first frame
