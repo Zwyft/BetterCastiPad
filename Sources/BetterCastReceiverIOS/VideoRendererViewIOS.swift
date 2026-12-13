@@ -241,6 +241,16 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             return
         }
 
+        // The pointer tracks the finger from the first movement, not from the moment the
+        // drag recogniser decides this is a drag. Otherwise it sits still for the first
+        // few points of every gesture.
+        if inputMode == .touch,
+           let touch = touches.first,
+           (event?.allTouches?.count ?? 1) == 1,
+           let (x, y) = normalizedPoint(at: touch.location(in: self)) {
+            placeCursor(x: x, y: y)
+        }
+
         guard isTouchDragActive,
               inputMode == .touch,
               let touch = touches.first,
@@ -416,14 +426,27 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
         cursorX = max(0, min(1, x))
         cursorY = max(0, min(1, y))
         virtualCursor.isHidden = false
-        updateVirtualCursorPosition()
+        cursorLastMoveAt = CACurrentMediaTime()
+        startCursorLinkIfNeeded()
+        renderCursorPosition()
     }
 
     private func updateVirtualCursorPosition() {
+        cursorLastMoveAt = CACurrentMediaTime()
+        startCursorLinkIfNeeded()
+        renderCursorPosition()
+    }
+
+    /// Places the arrow from the newest sample.
+    ///
+    /// Touches arrive in bursts, so moving the view only inside a touch callback makes the
+    /// pointer step. The frame is rounded to whole points too: a strip of the arrow on a
+    /// half pixel shimmers whenever the pointer moves.
+    private func renderCursorPosition() {
         let viewSize = bounds.size
         guard viewSize.width > 0, viewSize.height > 0 else { return }
-        let x = CGFloat(cursorX) * viewSize.width
-        let y = CGFloat(cursorY) * viewSize.height
+        let x = (CGFloat(cursorX) * viewSize.width).rounded()
+        let y = (CGFloat(cursorY) * viewSize.height).rounded()
         // Anchor the arrow tip near the top-left of the icon
         virtualCursor.frame = CGRect(
             x: x - 2,
@@ -431,6 +454,33 @@ class VideoRendererViewIOS: UIView, VideoRendererIOS, UIGestureRecognizerDelegat
             width: virtualCursorSize.width,
             height: virtualCursorSize.height
         )
+    }
+
+    // MARK: - Pointer pacing
+
+    private var cursorLink: CADisplayLink?
+    private var cursorLastMoveAt: CFTimeInterval = 0
+
+    /// Runs while the pointer is in use, so its motion is paced by the screen refresh.
+    private func startCursorLinkIfNeeded() {
+        guard cursorLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(stepCursor(_:)))
+        link.add(to: .main, forMode: .common)
+        cursorLink = link
+    }
+
+    @objc private func stepCursor(_ link: CADisplayLink) {
+        // Stop after half a second without movement: a link that runs forever costs power.
+        if CACurrentMediaTime() - cursorLastMoveAt > 0.5 {
+            link.invalidate()
+            cursorLink = nil
+            return
+        }
+        renderCursorPosition()
+    }
+
+    deinit {
+        cursorLink?.invalidate()
     }
 
     // MARK: - Gesture Handlers
