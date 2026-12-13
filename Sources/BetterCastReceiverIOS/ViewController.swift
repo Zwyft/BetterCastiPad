@@ -576,10 +576,14 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     /// Opens the setup guide as a sheet. Used on iOS 14, where there is no tab bar.
     func presentSetupGuide() {
         // Present on the next runloop turn: these are called from a UIMenu action, and
-        // presenting while the menu is still dismissing crashes on iOS 14.
+        // presenting while the menu is still dismissing is not safe.
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.presentedViewController == nil else { return }
-            self.present(SetupGuideHostingController(), animated: true)
+            if #available(iOS 15.0, *) {
+                self.present(SetupGuideHostingController(), animated: true)
+            } else {
+                self.present(LegacySetupGuideViewController(), animated: true)
+            }
         }
     }
 
@@ -587,7 +591,11 @@ class ViewController: UIViewController, NetworkListenerDelegate, InputDelegate {
     private func presentSettings() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.presentedViewController == nil else { return }
-            self.present(SettingsHostingController(connect: self), animated: true)
+            if #available(iOS 15.0, *) {
+                self.present(SettingsHostingController(connect: self), animated: true)
+            } else {
+                self.present(LegacySettingsViewController(connect: self), animated: true)
+            }
         }
     }
 
